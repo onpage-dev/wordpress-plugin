@@ -67,7 +67,7 @@ git archive --format=zip --prefix=onpage/ -o dist/onpage-X.Y.Z.zip vX.Y.Z
 The run fails, and attaches nothing, when:
 
 - the tag does not match `Version:` in `plugin.php` (tag `vX.Y.Z`, version `X.Y.Z`);
-- an entry of the archive is outside `onpage/`, `onpage/plugin.php` is missing, or `src/Tests/`
+- an entry of the archive is outside `onpage/`, `plugin.php` is missing from `onpage/`, or `src/Tests/`
   is included.
 
 Fix the cause, then delete the release and the tag, and cut them again. If only the upload failed,
