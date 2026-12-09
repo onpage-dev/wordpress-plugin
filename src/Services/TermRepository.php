@@ -47,6 +47,20 @@ class TermRepository
         return $term_id ? (int) $term_id : 0;
     }
 
+    /** The stored parent term_id of a term (0 at the top level), bypassing WPML term filters (see getTermTaxonomyId). */
+    public static function getTermParentId(int $term_id, string $taxonomy): int
+    {
+        global $wpdb;
+
+        $parent = $wpdb->get_var($wpdb->prepare(
+            "SELECT parent FROM {$wpdb->term_taxonomy} WHERE term_id = %d AND taxonomy = %s",
+            $term_id,
+            $taxonomy
+        ));
+
+        return $parent ? (int) $parent : 0;
+    }
+
     /** Finds term IDs by local_key within a taxonomy, bypassing WPML term filters. */
     public static function findTermIdsByLocalKey(string $local_key, string $taxonomy_slug): array
     {

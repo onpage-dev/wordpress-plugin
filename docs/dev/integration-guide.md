@@ -958,7 +958,9 @@ every WooCommerce endpoint that saves terms (brands, categories, tags, attribute
 - A field you leave out keeps its value. On terms, this includes `description`, `slug` and
   `parent`, also on a term already on the site without a `local_key` that the request takes over
   by its slug or name. Send `slug: ""` to make the slug from the name again, and `parent: null`
-  (`0` on `POST /terms`) to move a term to the top level.
+  (`0` on `POST /terms`) to move a term to the top level. A translation that the request creates
+  while `parent` is left out goes under the translation of the parent that the base term keeps,
+  or to the top level when that parent has no translation in its language.
 - A language that is in no map is never created. A translation that the same request creates
   still takes the fallback language, so it never starts empty.
 
@@ -1264,7 +1266,8 @@ Two sources can answer with a code outside this table:
   `parent` is a `local_key`, and `0` is not a valid key. On `product_tag`, `pa_*` and `POST /terms`
   `parent` is a raw WordPress term id, so `0` does mean top level. `null` means top level
   everywhere. Prefer that. Omitting the key puts a new term at the top level and leaves an existing
-  term under its parent. On `POST /terms`, anything other than a term ID, `0` or
+  term under its parent; a new translation of an existing term goes under the parent's translation
+  in its language, if there is one. On `POST /terms`, anything other than a term ID, `0` or
   `null` is `400 invalid_param`, and a term ID that does not exist is `404 not_found`.
 - **An inactive language is dropped with no error.** A language map key that is not active on the
   site is ignored, and the call answers `200`. Filter your maps with `GET /languages` first (see

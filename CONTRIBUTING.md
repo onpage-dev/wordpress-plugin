@@ -256,7 +256,10 @@ logging is silently disabled. `logs/` is in `.gitignore`.
   made from its name. With WPML it also checks that a payload without `slug` keeps every
   translation's slug and that a map without `it` keeps the Italian one, and that an English and
   an Italian category with the same slug keep it and get the rest of the payload, whichever is
-  older, found by `local_key` or taken over by name or slug; without WPML it skips those parts.
+  older, found by `local_key` or taken over by name or slug. It also checks that a translation
+  created with `parent` left out goes under the parent's Italian term, in a separate request and
+  in the same one as its parent, or to the top level when the parent has none, while an existing
+  translation keeps its own parent. Without WPML it skips those parts.
 - **`TrashRestore.php`** checks that `status: "trash"` on `POST /posts` and
   `POST /woocommerce/products` moves the element to the trash with no title or name, that a second
   trash request is harmless, that a re-import without `status` leaves it in the trash, and that a

@@ -882,6 +882,26 @@ class Term
             ?: (int) $payload['parent'];
     }
 
+    /**
+     * The term in $language_code of a parent the payload did not send: found by the parent's
+     * local_key in that language, then through its WPML translation, as a sent parent is
+     * (getParentForLanguage()), but with no fallback to a term of another language. 0 when
+     * the parent has no term in that language, so the term goes to the top level.
+     */
+    private static function findUnsentParentForLanguage(int $parent_id, string $taxonomy, string $language_code): int
+    {
+        if ($parent_id <= 0) {
+            return 0;
+        }
+
+        $parent_local_key = self::getTermLocalKey($parent_id);
+        $translated_id = $parent_local_key !== null
+            ? self::findByLocalKeyForLanguage($parent_local_key, $taxonomy, $language_code, false)
+            : null;
+
+        return $translated_id ?: (self::buildTranslationsMap($parent_id, $taxonomy)[$language_code] ?? 0);
+    }
+
     /** Resolves slugs without reusing the exact base/shared slug for translated terms. */
     private static function getSlugForLanguage(array $payload, ?string $language_code): mixed
     {
@@ -1554,6 +1574,10 @@ class Term
 
         $translations = self::getTermTranslations($trid, $taxonomy);
 
+        // Without `parent`, the base term keeps its stored parent, and a translation created
+        // here goes under that parent's term in its language (top level when it has none).
+        $unsent_parent_id = $payload['has_parent'] ? 0 : TermRepository::getTermParentId($term_id, $taxonomy);
+
         foreach ($payload['translated_languages'] as $language_code) {
             if ($language_code === $payload['base_language']) {
                 continue;
@@ -1584,6 +1608,9 @@ class Term
             $keep_unsent_languages = $translated_term_id > 0;
             if ($keep_unsent_languages) {
                 $translated_data = self::buildTermData($payload, $taxonomy, (string) $language_code, true);
+            } elseif ($unsent_parent_id > 0) {
+                // Only the insert args: a term taken over by its name keeps its own parent ($adopt_data).
+                $translated_data['parent'] = self::findUnsentParentForLanguage($unsent_parent_id, $taxonomy, (string) $language_code);
             }
 
             // A same-language term found by its name (WordPress refuses the insert with

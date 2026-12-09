@@ -37,10 +37,13 @@ require_once __DIR__ . '/Support/Keep.php';
  *   shared slug   with WPML, an English and an Italian category with the same slug keep it
  *                 when the payload leaves `slug` out, whichever is older, found by `local_key`
  *                 or taken over by name or slug, and both get the rest of the payload
+ *   new language  with WPML, a translation created without `parent` goes under the parent's
+ *                 Italian term, or to the top level when there is none; an existing one keeps
+ *                 its own parent
  *
  * The categories taken over are created through `POST /woocommerce/categories` without a
- * `local_key`, as the site or a product import would leave them. Without WPML the language
- * and shared slug scenarios are skipped and the rest runs as is.
+ * `local_key`, as the site or a product import would leave them. Without WPML the language,
+ * shared slug and new language scenarios are skipped and the rest runs as is.
  *
  * Needs WooCommerce, with brands (`product_brand`), on the test site.
  *
@@ -424,6 +427,67 @@ class TermSlugParentUnsent
         }
     }
 
+    /**
+     * With WPML, a translation that a request creates while `parent` is left out goes under the
+     * Italian term of the parent the English term keeps, as when the connector adds a language
+     * with the parent unmapped; to the top level when that parent has no Italian term. An
+     * existing translation keeps its own parent, here one the resolution would not give. Last,
+     * a parent and its child get `it` in the same request.
+     */
+    private function assertNewTranslationParent(): void
+    {
+        if (!$this->wpml) {
+            echo "  skipped  new translation parent: WPML is not active\n";
+
+            return;
+        }
+
+        $name = fn(string $case): array => ['en' => "On Page Test SP tr $case", 'it' => "On Page Test SP tr $case it"];
+        $italian = fn(int $id): int => (int) ($this->read(self::CATEGORIES, $id)['translations']['it'] ?? 0);
+        $parent_of = fn(int $id): mixed => $id > 0 ? ($this->read(self::CATEGORIES, $id)['parent'] ?? null) : null;
+
+        // English child of a parent that has an Italian term; then the child gets `it`.
+        $parent = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-parent'), 'name' => $name('parent')]);
+        $parent_it = $italian($parent);
+        $this->check('translation.parent.it.created', true, $parent_it > 0);
+        $child = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-child'), 'name' => ['en' => $name('child')['en']], 'parent' => self::key('tr-parent')]);
+        $this->save(self::CATEGORIES, ['local_key' => self::key('tr-child'), 'name' => $name('child')]);
+        $child_it = $italian($child);
+        $this->check('translation.new.created', true, $child_it > 0);
+        $this->check('translation.new.under.parent.it', $parent_it, $parent_of($child_it));
+        $this->check('translation.new.base.parent.kept', $parent, $parent_of($child));
+
+        // The parent has no Italian term: the new translation goes to the top level.
+        $lone = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-lone'), 'name' => ['en' => $name('lone')['en']]]);
+        $orphan = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-orphan'), 'name' => ['en' => $name('orphan')['en']], 'parent' => self::key('tr-lone')]);
+        $this->save(self::CATEGORIES, ['local_key' => self::key('tr-orphan'), 'name' => $name('orphan')]);
+        $orphan_it = $italian($orphan);
+        $this->check('translation.untranslated.parent.created', true, $orphan_it > 0);
+        $this->check('translation.untranslated.parent.top', 0, $parent_of($orphan_it));
+        $this->check('translation.untranslated.parent.base.kept', $lone, $parent_of($orphan));
+
+        // The Italian child moved under another Italian parent keeps it when the group is sent again.
+        $other = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-other'), 'name' => $name('other')]);
+        $other_it = $italian($other);
+        $this->requireOk('POST', '/terms', [['taxonomy' => 'product_cat', 'id' => $child_it, 'name' => ['it' => $name('child')['it']], 'parent' => $other_it]]);
+        $this->check('translation.existing.moved', $other_it, $parent_of($child_it));
+        $this->save(self::CATEGORIES, ['local_key' => self::key('tr-child'), 'name' => $name('child')]);
+        $this->check('translation.existing.parent.kept', $other_it, $parent_of($child_it));
+        $this->check('translation.existing.base.parent.kept', $parent, $parent_of($child));
+
+        // One request gives `it` to the parent and to its child.
+        $batch_parent = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-batch-parent'), 'name' => ['en' => $name('batch parent')['en']]]);
+        $batch_child = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-batch-child'), 'name' => ['en' => $name('batch child')['en']], 'parent' => self::key('tr-batch-parent')]);
+        $this->requireOk('POST', self::CATEGORIES, [
+            ['local_key' => self::key('tr-batch-parent'), 'name' => $name('batch parent')],
+            ['local_key' => self::key('tr-batch-child'), 'name' => $name('batch child')],
+        ]);
+        $batch_parent_it = $italian($batch_parent);
+        $this->check('translation.batch.parent.it.created', true, $batch_parent_it > 0);
+        $this->check('translation.batch.under.parent.it', $batch_parent_it, $parent_of($italian($batch_child)));
+        $this->check('translation.batch.base.parent.kept', $batch_parent, $parent_of($batch_child));
+    }
+
 
 
     // --------------------------------------------------------------------- support
@@ -498,7 +562,8 @@ class TermSlugParentUnsent
             'category-child', 'category-parent', 'brand-child', 'brand-parent', 'terms-child', 'terms-parent',
             'sent-empty', 'sent-values', 'sent-parent', 'sent-other', 'new', 'takeover-slug', 'takeover-name',
             'takeover-parent', 'languages', 'shared-translation', 'shared-base', 'shared-base-name',
-            'shared-base-slug', 'shared-other',
+            'shared-base-slug', 'shared-other', 'tr-child', 'tr-orphan', 'tr-batch-child', 'tr-parent', 'tr-lone',
+            'tr-other', 'tr-batch-parent',
         ];
         $keys = array_map([self::class, 'key'], $all);
 
@@ -567,6 +632,7 @@ class TermSlugParentUnsent
                     'assertTakeoverKeeps',
                     'assertLanguagesKeep',
                     'assertSharedSlugKept',
+                    'assertNewTranslationParent',
                 ];
                 foreach ($scenarios as $scenario) {
                     try {

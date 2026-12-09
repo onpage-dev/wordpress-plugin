@@ -858,7 +858,12 @@ For each language other than the base language, the service:
   `trid`. An existing translation keeps the fields whose map leaves its language out, as the base
   term does. So does a same-language term with the translated name that is in no translation group
   and that WordPress names when it refuses the insert with `term_exists`: it is taken over with the
-  `$adopt_data` args, as in [section 5](#5-saving-the-base-term)
+  `$adopt_data` args, as in [section 5](#5-saving-the-base-term). A translation created while
+  `parent` is omitted goes under `findUnsentParentForLanguage()`: the term of the base term's
+  stored parent in that language, by the parent's `local_key` (as `getParentForLanguage()` does
+  for a sent parent, without its fallback to another language) or else by its WPML translation,
+  and the top level when there is none. Only the insert args get it, so a term taken over by its
+  name keeps its own parent
 - saves `local_key` and the ACF fields for that language
 
 Finally `local_key` is written on every member of the translation group, including translations

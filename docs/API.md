@@ -1309,7 +1309,7 @@ Behaviour:
 - **`parent`** (optional):
   - must be `null` or the `local_key` (integer or string) of the parent brand, for example `"parent": 4001`;
   - does not accept `0` or numeric WordPress IDs. For a top-level brand, use `null`;
-  - omitted, a new brand goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level);
+  - omitted, a new brand goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level). With WPML, a translation that the request creates for an existing brand goes under the parent's translation in its language, or to the top level when the parent has none;
   - the parent brand must already exist, or be created earlier in the same batch;
   - with WPML, the endpoint tries to use the parent's translation in the language of the brand being created or updated.
 - **`thumbnail`**:
@@ -1691,7 +1691,7 @@ Behaviour:
 - **`parent`** (optional):
   - must be `null` or the `local_key` (integer or string) of the parent category, for example `"parent": 6000`;
   - does not accept `0` or numeric WordPress IDs. For a top-level category, use `null`;
-  - omitted, a new category goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level);
+  - omitted, a new category goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level). With WPML, a translation that the request creates for an existing category goes under the parent's translation in its language, or to the top level when the parent has none;
   - the parent category must already exist, or be created earlier in the same batch;
   - with WPML, the endpoint tries to use the parent's translation in the language of the category being created or updated.
 - **Resolution:**
@@ -3228,7 +3228,7 @@ Simple payload:
 | `slug` | no | Omitted on update: the stored slug is kept, and so is the slug of a language that a map leaves out. With WPML this includes a slug that a term in another language has too. `""` makes it from the name again. A new term without one gets the slug WordPress makes from the name. Up to 1.2.0 an omitted `slug` was made from the name again on every update. |
 | `description` | no | Omitted on update: the stored description is kept. This includes a term already on the site that the request takes over by its slug or name (see below). |
 | `local_key` | no | Stable external identifier. If sent, it must be a positive integer or a non-empty string (`400 invalid_param`). |
-| `parent` | no | WordPress term ID of the parent; `0` or `null` for the top level. Omitted, a new term goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level). A term that does not exist in the taxonomy returns `404 not_found`; a value that is not a term ID, `0` or `null` returns `400 invalid_param`. Unlike `id`, a malformed `parent` is never ignored. |
+| `parent` | no | WordPress term ID of the parent; `0` or `null` for the top level. Omitted, a new term goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level); a new translation of an existing term goes under the translation of that parent (see the translation rules below). A term that does not exist in the taxonomy returns `404 not_found`; a value that is not a term ID, `0` or `null` returns `400 invalid_param`. Unlike `id`, a malformed `parent` is never ignored. |
 | `acf_fields` | no | Associative object `field_name => value`. |
 
 `acf_fields` behaviour (see also [Handling `acf_fields`](#handling-acf_fields)):
@@ -3313,7 +3313,8 @@ Rules:
   - If none of the codes is active, the map is treated as a shared value. The plugin then uses the first language of the map that has a name.
   - At least one language must have a name, otherwise `400 invalid_param`.
 - Translations are created or updated in the same WPML group as the base term.
-- On update, a language map writes only the languages it contains, as on `POST /posts`. A translation that the same request creates while `parent` is omitted goes to the top level, even when the base term keeps its parent. `{"name": {"en": "Chairs", "it": "Sedie"}, "description": {"en": "Comfy"}}` changes the English description and leaves the Italian one as it is. The same applies to `slug` and to each value in `acf_fields`. A translation is written only when `name` has a value for its language. A new translation created by the same request still falls back to the first language that has a name, so it never starts empty.
+- On update, a language map writes only the languages it contains, as on `POST /posts`. `{"name": {"en": "Chairs", "it": "Sedie"}, "description": {"en": "Comfy"}}` changes the English description and leaves the Italian one as it is. The same applies to `slug` and to each value in `acf_fields`. A translation is written only when `name` has a value for its language. A new translation created by the same request still falls back to the first language that has a name, so it never starts empty.
+- With `parent` omitted, a translation that the request creates goes under the term, in its language, of the parent that the base term keeps: the parent's term with the same `local_key` in that language, or else its WPML translation. When the parent has none in that language, the translation goes to the top level. A same-language term with the same name is then taken over at that level (step 4 above). An existing translation keeps its own parent. Up to 1.2.0 an omitted `parent` put every translation at the top level.
 - `local_key` is propagated to the translated terms too, as term meta.
 
 Response `200`:
