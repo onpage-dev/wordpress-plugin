@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.2.1] - 2026-12-09
 
 ### Fixed
 - `POST /terms` and the WooCommerce endpoints that save terms no longer empty the `description` of a term already on the site that they take over by its slug or name when `description` is left out, nor overwrite the languages that a `description`, `slug` or `acf_fields` map leaves out on it, as was already the case for a term found by `local_key`.
@@ -87,6 +87,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /migration` to upgrade the data already on a site after a change of internal format.
 - Requirements: WordPress 7.1, PHP 8.2 and an active Advanced Custom Fields. Without ACF the plugin registers no routes and shows a notice in the admin.
 
+[1.2.1]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.2.1
 [1.2.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.2.0
 [1.1.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.1.0
 [1.0.4]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.0.4
