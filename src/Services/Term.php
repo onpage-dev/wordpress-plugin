@@ -700,6 +700,7 @@ class Term
             'acf_field_map' => $acf_field_map,
             'has_slug' => array_key_exists('slug', $params),
             'has_description' => array_key_exists('description', $params),
+            'has_parent' => array_key_exists('parent', $params),
             'translated_languages' => $translated_languages,
             'fallback_language' => $fallback_language,
             'base_language' => $base_language,
@@ -840,12 +841,19 @@ class Term
             'parent' => self::getParentForLanguage($payload, $taxonomy, $language_code),
         ];
 
+        // An existing term keeps what the payload leaves out: a description, slug or parent
+        // with no key, and a description or slug map without this language. `""` is sent, so
+        // it still clears the description and makes the slug from the name again; a new term
+        // gets WordPress's defaults (no description, a slug from the name, the top level).
         if ($keep_unsent_languages) {
             if (!$payload['has_description'] || !MultiLang::hasValueForLanguage($payload['description_map'], $language_code)) {
                 unset($data['description']);
             }
-            if ($payload['has_slug'] && !MultiLang::hasValueForLanguage($payload['slug_map'], $language_code)) {
+            if (!$payload['has_slug'] || !MultiLang::hasValueForLanguage($payload['slug_map'], $language_code)) {
                 unset($data['slug']);
+            }
+            if (!$payload['has_parent']) {
+                unset($data['parent']);
             }
         }
 
@@ -1277,23 +1285,29 @@ class Term
             return $error;
         }
 
-        // A description left out of $data keeps the stored one, as wp_update_term() does.
-        $taxonomy_data = ['parent' => isset($data['parent']) ? (int) $data['parent'] : 0];
-        $taxonomy_formats = ['%d'];
+        // A parent or description left out of $data keeps the stored one, as wp_update_term() does.
+        $taxonomy_data = [];
+        $taxonomy_formats = [];
+        if (array_key_exists('parent', $data)) {
+            $taxonomy_data['parent'] = (int) $data['parent'];
+            $taxonomy_formats[] = '%d';
+        }
         if (array_key_exists('description', $data)) {
             $taxonomy_data['description'] = is_scalar($data['description']) ? (string) $data['description'] : '';
             $taxonomy_formats[] = '%s';
         }
 
-        $taxonomy_updated = $wpdb->update(
-            $wpdb->term_taxonomy,
-            $taxonomy_data,
-            ['term_taxonomy_id' => $term_taxonomy_id],
-            $taxonomy_formats,
-            ['%d']
-        );
-        if ($taxonomy_updated === false) {
-            return $error;
+        if ($taxonomy_data !== []) {
+            $taxonomy_updated = $wpdb->update(
+                $wpdb->term_taxonomy,
+                $taxonomy_data,
+                ['term_taxonomy_id' => $term_taxonomy_id],
+                $taxonomy_formats,
+                ['%d']
+            );
+            if ($taxonomy_updated === false) {
+                return $error;
+            }
         }
 
         \clean_term_cache($term_id, $taxonomy);

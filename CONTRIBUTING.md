@@ -79,6 +79,7 @@ You need `php` (8.2 or later) on your host `PATH`. The tests run on the host, no
 | `ProductUpdateUnsentValues.php` | end-to-end | a site with ACF and WooCommerce |
 | `TermVariationUnsentLanguages.php` | end-to-end | a site with WooCommerce and WPML, with `en` (default) and `it` active |
 | `TermAdoptUnsentValues.php` | end-to-end | a site with WooCommerce and WPML, with `en` (default) and `it` active |
+| `TermSlugParentUnsent.php` | end-to-end | a site with WooCommerce (brands included); with WPML, `en` (default) and `it` active, it also checks the translations |
 | `TermDeleteByLocalKey.php` | end-to-end | a site with ACF and WPML, with `en` and `it` active |
 | `TrashRestore.php` | end-to-end | a site with ACF and WooCommerce |
 | `ProductTrashRestoreMultiLang.php` | end-to-end | a site with ACF, WooCommerce and WPML, with `en` (default) and `it` active |
@@ -247,6 +248,14 @@ logging is silently disabled. `logs/` is in `.gitignore`.
   without `en`, it keeps its English slug. An Italian category outside any translation
   group, taken over by its name as the Italian translation of a new category, keeps its
   description too.
+- **`TermSlugParentUnsent.php`** checks that an update leaving out `slug` and `parent` keeps
+  them, on categories and brands found by `local_key` (parent by `local_key`), on
+  `POST /terms` (parent by ID) and on categories taken over by their slug (the parent) or their
+  name (the slug). `slug: ""`, `parent: null`, `parent: 0` on `POST /terms`, a new slug and a
+  new parent are still written, and a new term without them goes to the top level with a slug
+  made from its name. With WPML it also checks that a payload without `slug` keeps every
+  translation's slug and that a map without `it` keeps the Italian one; without WPML it skips
+  that part.
 - **`TrashRestore.php`** checks that `status: "trash"` on `POST /posts` and
   `POST /woocommerce/products` moves the element to the trash with no title or name, that a second
   trash request is harmless, that a re-import without `status` leaves it in the trash, and that a

@@ -955,15 +955,17 @@ every WooCommerce endpoint that saves terms (brands, categories, tags, attribute
 - A translation that already exists keeps every field whose map leaves its language out.
 - Shared values are still written to every existing translation. A term translation is the
   exception: it is written only when the payload has a `name` in its language.
-- A field you leave out keeps its value. On terms, this includes `description`, also on a term
-  already on the site without a `local_key` that the request takes over by its slug or name.
+- A field you leave out keeps its value. On terms, this includes `description`, `slug` and
+  `parent`, also on a term already on the site without a `local_key` that the request takes over
+  by its slug or name. Send `slug: ""` to make the slug from the name again, and `parent: null`
+  (`0` on `POST /terms`) to move a term to the top level.
 - A language that is in no map is never created. A translation that the same request creates
   still takes the fallback language, so it never starts empty.
 
 | Payload on update (site with `en` and `it`) | Result |
 | --- | --- |
 | Term `{"name": {"en": "Chairs", "it": "Sedie"}, "description": {"en": "Comfy"}}` | Only the English description changes. The Italian one stays. |
-| Term `{"name": {"en": "Chairs", "it": "Sedie"}}` | Both descriptions stay. |
+| Term `{"name": {"en": "Chairs", "it": "Sedie"}}` | Both descriptions and both slugs stay, and so does the parent. |
 | Variation `{"description": {"en": "Red"}, "attributes": {"Finish": {"en": "Matte"}}}` | Only the English variation changes. The Italian one keeps its description and attribute. |
 | Variation `{"description": {"it": "Rosso"}, "props": {"regular_price": "12"}}` | The variation in the parent's language keeps its description. Both take the price. |
 

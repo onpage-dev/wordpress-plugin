@@ -1308,7 +1308,8 @@ Behaviour:
 - **`id`** (optional): the WordPress term ID of the brand to update, as in `POST /terms`. Unlike categories, tags and attribute terms, a stale `id` is never dropped: an `id` that is not a brand returns `404 not_found`, even with a valid `local_key`.
 - **`parent`** (optional):
   - must be `null` or the `local_key` (integer or string) of the parent brand, for example `"parent": 4001`;
-  - does not accept `0` or numeric WordPress IDs. For a top-level brand, use `null` or omit the field;
+  - does not accept `0` or numeric WordPress IDs. For a top-level brand, use `null`;
+  - omitted, a new brand goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level);
   - the parent brand must already exist, or be created earlier in the same batch;
   - with WPML, the endpoint tries to use the parent's translation in the language of the brand being created or updated.
 - **`thumbnail`**:
@@ -1689,7 +1690,8 @@ Behaviour:
 - If `name` is a string and other fields are language maps, the same category name is used unchanged for every translation. If a per-language `slug` is missing, the translations get a distinct technical slug.
 - **`parent`** (optional):
   - must be `null` or the `local_key` (integer or string) of the parent category, for example `"parent": 6000`;
-  - does not accept `0` or numeric WordPress IDs. For a top-level category, use `null` or omit the field;
+  - does not accept `0` or numeric WordPress IDs. For a top-level category, use `null`;
+  - omitted, a new category goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level);
   - the parent category must already exist, or be created earlier in the same batch;
   - with WPML, the endpoint tries to use the parent's translation in the language of the category being created or updated.
 - **Resolution:**
@@ -3223,10 +3225,10 @@ Simple payload:
 | `taxonomy` | yes | Slug (e.g. `product_cat`, `brand`, `pa_color`) or numeric ACF ID. Missing → `400 invalid_param`; not resolved → `404 not_found`. |
 | `id` | no | If present, the term is updated. A malformed `id` (not a positive ID) is silently ignored: the term is then resolved by `local_key` or `slug`, and a new term may be created. |
 | `name` | yes | Required on every save, update included. |
-| `slug` | no | |
+| `slug` | no | Omitted on update: the stored slug is kept, and so is the slug of a language that a map leaves out. `""` makes it from the name again. A new term without one gets the slug WordPress makes from the name. Up to 1.2.0 an omitted `slug` was made from the name again on every update. |
 | `description` | no | Omitted on update: the stored description is kept. This includes a term already on the site that the request takes over by its slug or name (see below). |
 | `local_key` | no | Stable external identifier. If sent, it must be a positive integer or a non-empty string (`400 invalid_param`). |
-| `parent` | no | WordPress term ID of the parent. Default `0` (top level). A term that does not exist in the taxonomy returns `404 not_found`; a value that is not a term ID, `0` or `null` returns `400 invalid_param`. Unlike `id`, a malformed `parent` is never ignored. |
+| `parent` | no | WordPress term ID of the parent; `0` or `null` for the top level. Omitted, a new term goes to the top level and an existing one keeps its parent (up to 1.2.0 it was moved to the top level). A term that does not exist in the taxonomy returns `404 not_found`; a value that is not a term ID, `0` or `null` returns `400 invalid_param`. Unlike `id`, a malformed `parent` is never ignored. |
 | `acf_fields` | no | Associative object `field_name => value`. |
 
 `acf_fields` behaviour (see also [Handling `acf_fields`](#handling-acf_fields)):
@@ -3241,9 +3243,9 @@ Resolving the term to update:
 1. `id` first, if present (it must exist, otherwise `404 not_found`).
 2. Otherwise, a term with the same `local_key`.
 3. Otherwise, a term with the payload `slug` that has no `local_key` or the same one.
-4. Otherwise a new term. When WordPress refuses it because a term with the same name already exists at the same level, in the same language, that term is updated instead if it has no `local_key` or the same one.
+4. Otherwise a new term. When WordPress refuses it because a term with the same name already exists at the same level (the payload's `parent`, the top level when `parent` is omitted), in the same language, that term is updated instead if it has no `local_key` or the same one. A child term sent with its name only is therefore not found: a new top-level term is created.
 
-A term already on the site that steps 3 or 4 take over is written like a term found by `local_key`: an omitted `description` is kept, and so are the languages that a `description`, `slug` or `acf_fields` map leaves out. Up to 1.2.0 such a term was written like a new term: an omitted `description` emptied it, and a language that a map left out got the value of the first language that has a name, or an empty description.
+A term already on the site that steps 3 or 4 take over is written like a term found by `local_key`: an omitted `description`, `slug` or `parent` is kept, and so are the languages that a `description`, `slug` or `acf_fields` map leaves out. Up to 1.2.0 such a term was written like a new term: an omitted `description` emptied it, and a language that a map left out got the value of the first language that has a name, or an empty description.
 
 Slugs owned by another element:
 
@@ -3294,7 +3296,7 @@ Slugs owned by another element:
 
 Slugs of translations:
 
-- If `name` is multilingual but `slug` is a single string, the slug is applied only to the base term. For translations without an explicit `slug`, WordPress generates a slug from the translated name.
+- If `name` is multilingual but `slug` is a single string, the slug is applied only to the base term. For translations without an explicit `slug`, WordPress generates a slug from the translated name: on a new translation, and on an existing one when `slug` is a single string. With `slug` omitted, an existing translation keeps its slug.
 - If a translation's name equals the base-language name (because `name` is a shared string, or because the language map repeats the same value, e.g. `{"it":"Legno","en":"Legno"}`), the endpoint generates a distinct technical slug per language (`<slug-base>-<language>`). This is needed because WordPress rejects same-name terms under the same parent.
 - To control translated slugs, send `slug` as a language-value map.
 - An explicit translated slug equal to the base term's slug is not used. The translation then gets a slug from its translated name, or `<slug-base>-<language>` when that name also gives the base slug.
@@ -3311,7 +3313,7 @@ Rules:
   - If none of the codes is active, the map is treated as a shared value. The plugin then uses the first language of the map that has a name.
   - At least one language must have a name, otherwise `400 invalid_param`.
 - Translations are created or updated in the same WPML group as the base term.
-- On update, a language map writes only the languages it contains, as on `POST /posts`. `{"name": {"en": "Chairs", "it": "Sedie"}, "description": {"en": "Comfy"}}` changes the English description and leaves the Italian one as it is. The same applies to `slug` and to each value in `acf_fields`. A translation is written only when `name` has a value for its language. A new translation created by the same request still falls back to the first language that has a name, so it never starts empty.
+- On update, a language map writes only the languages it contains, as on `POST /posts`. A translation that the same request creates while `parent` is omitted goes to the top level, even when the base term keeps its parent. `{"name": {"en": "Chairs", "it": "Sedie"}, "description": {"en": "Comfy"}}` changes the English description and leaves the Italian one as it is. The same applies to `slug` and to each value in `acf_fields`. A translation is written only when `name` has a value for its language. A new translation created by the same request still falls back to the first language that has a name, so it never starts empty.
 - `local_key` is propagated to the translated terms too, as term meta.
 
 Response `200`:

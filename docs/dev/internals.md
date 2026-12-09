@@ -808,17 +808,22 @@ After creating or updating the base term, the service:
 
 When the base term already exists, `buildTermData()` runs with `$keep_unsent_languages`: a
 `description` or `slug` map without the base language is left out of the `wp_update_term()` args,
-and so is an omitted `description`. WordPress then keeps the stored values. The ACF fields skip the
-fallback language the same way (see [Fallback language](#3-fallback-language)).
+and so is an omitted `description`, `slug` or `parent` (`has_description`, `has_slug`,
+`has_parent` in the parsed payload). WordPress then keeps the stored values. The ACF fields skip
+the fallback language the same way (see [Fallback language](#3-fallback-language)). A `slug` sent
+as `""` stays in the args, and `wp_update_term()` makes it from the name. The create args keep
+`slug` `""` and `parent` `0`, so a new term gets a slug from its name and the top level.
+`forceUpdateTermWithExistingSlug()`, the direct database write used when WPML's duplicate check
+blocks an update, writes `parent` and `description` only when they are in the args, too.
 
 A term found neither by `id` nor by `local_key` can still be one already on the site, which the
 payload takes over: by its slug (see [slug ownership](#slug-ownership)), or by its name when
 `wp_insert_term()` refuses the insert with `term_exists` and `updateExistingTermFromInsertError()`
 updates the term it names. For that case `upsertBaseTerm()` hands `upsertTermData()` a second set
 of args built with `$keep_unsent_languages` (`$adopt_data`), and only a takeover writes them: the
-term gets the same args as a term found by `local_key` (an omitted `description` and a
-`description` or `slug` map without the language are left out), and its ACF fields skip the
-fallback language. A term that is really created still gets the create args,
+term gets the same args as a term found by `local_key` (an omitted `description`, `slug` or
+`parent` and a `description` or `slug` map without the language are left out), and its ACF fields
+skip the fallback language. A term that is really created still gets the create args,
 with the fallback language.
 
 ### 6. Initializing WPML
