@@ -78,6 +78,7 @@ You need `php` (8.2 or later) on your host `PATH`. The tests run on the host, no
 | `ProductLanguageMaps.php` | end-to-end | a site with ACF, WooCommerce and WPML, with `en` (default) and `it` active |
 | `ProductUpdateUnsentValues.php` | end-to-end | a site with ACF and WooCommerce |
 | `TermVariationUnsentLanguages.php` | end-to-end | a site with WooCommerce and WPML, with `en` (default) and `it` active |
+| `TermAdoptUnsentValues.php` | end-to-end | a site with WooCommerce and WPML, with `en` (default) and `it` active |
 | `TermDeleteByLocalKey.php` | end-to-end | a site with ACF and WPML, with `en` and `it` active |
 | `TrashRestore.php` | end-to-end | a site with ACF and WooCommerce |
 | `ProductTrashRestoreMultiLang.php` | end-to-end | a site with ACF, WooCommerce and WPML, with `en` (default) and `it` active |
@@ -86,7 +87,8 @@ You need `php` (8.2 or later) on your host `PATH`. The tests run on the host, no
 - **Offline tests** load one class and replace WordPress with small stubs. They run in a second.
 - **End-to-end tests** call the REST API of a real WordPress site with the plugin active. Only
   `WooCommerceCatalog.php`, `TermDeleteByLocalKey.php`, `ProductLanguageMaps.php`,
-  `ProductTrashRestoreMultiLang.php` and `TermVariationUnsentLanguages.php` need WPML.
+  `ProductTrashRestoreMultiLang.php`, `TermVariationUnsentLanguages.php` and
+  `TermAdoptUnsentValues.php` need WPML.
 
 ### Running them
 
@@ -238,6 +240,13 @@ logging is silently disabled. `logs/` is in `.gitignore`.
   `POST /woocommerce/variant-products`, a `description` or `attributes` map without a language
   keeps that language's values, the parent's language included, while a shared price reaches both
   translations.
+- **`TermAdoptUnsentValues.php`** checks that a category already on the site without a
+  `local_key`, which `POST /woocommerce/categories` takes over by its name or its slug, keeps its
+  description when the request leaves `description` out, and gets the `local_key`. A sent
+  `description`, `""` included, is still written. Taken over by its name with a `slug` map
+  without `en`, it keeps its English slug. An Italian category outside any translation
+  group, taken over by its name as the Italian translation of a new category, keeps its
+  description too.
 - **`TrashRestore.php`** checks that `status: "trash"` on `POST /posts` and
   `POST /woocommerce/products` moves the element to the trash with no title or name, that a second
   trash request is harmless, that a re-import without `status` leaves it in the trash, and that a

@@ -3224,7 +3224,7 @@ Simple payload:
 | `id` | no | If present, the term is updated. A malformed `id` (not a positive ID) is silently ignored: the term is then resolved by `local_key` or `slug`, and a new term may be created. |
 | `name` | yes | Required on every save, update included. |
 | `slug` | no | |
-| `description` | no | Omitted on update: the stored description is kept. |
+| `description` | no | Omitted on update: the stored description is kept. This includes a term already on the site that the request takes over by its slug or name (see below). |
 | `local_key` | no | Stable external identifier. If sent, it must be a positive integer or a non-empty string (`400 invalid_param`). |
 | `parent` | no | WordPress term ID of the parent. Default `0` (top level). A term that does not exist in the taxonomy returns `404 not_found`; a value that is not a term ID, `0` or `null` returns `400 invalid_param`. Unlike `id`, a malformed `parent` is never ignored. |
 | `acf_fields` | no | Associative object `field_name => value`. |
@@ -3240,7 +3240,10 @@ Resolving the term to update:
 
 1. `id` first, if present (it must exist, otherwise `404 not_found`).
 2. Otherwise, a term with the same `local_key`.
-3. Otherwise, a term with the payload `slug` that has no `local_key` or the same one; otherwise a new term.
+3. Otherwise, a term with the payload `slug` that has no `local_key` or the same one.
+4. Otherwise a new term. When WordPress refuses it because a term with the same name already exists at the same level, in the same language, that term is updated instead if it has no `local_key` or the same one.
+
+A term already on the site that steps 3 or 4 take over is written like a term found by `local_key`: an omitted `description` is kept, and so are the languages that a `description`, `slug` or `acf_fields` map leaves out. Up to 1.2.0 such a term was written like a new term: an omitted `description` emptied it, and a language that a map left out got the value of the first language that has a name, or an empty description.
 
 Slugs owned by another element:
 
@@ -3472,7 +3475,7 @@ It does **not** clear the keys of WooCommerce **global attributes**. Those live 
 
 Important operational notes:
 
-- **Terms.** After clearing, terms become "unowned". The re-import **re-adopts** them by structural identity (name/slug + parent) and writes the new `local_key`, without creating duplicates.
+- **Terms.** After clearing, terms become "unowned". The re-import **re-adopts** them by structural identity (name/slug + parent) and writes the new `local_key`, without creating duplicates. A re-adopted term keeps its description when the re-import leaves `description` out (up to 1.2.0 it was emptied).
 - **Top-down order.** The re-import must process **parents before children**. Right after clearing, a category's `parent` is resolved by `local_key`; if the parent has not been re-imported yet, the request returns `404 not_found`.
 - **Pre-existing duplicates.** Duplicate terms created by failed imports remain (orphaned, without a key). For deterministic adoption, send the real `slug` in the payload or clean up the empty duplicates.
 - **Products.** Products have **no** structural adoption. After clearing, a product whose title already exists but has no `local_key` is rejected with `409 duplicate_title`. Such products must be **re-imported** (by existing `id`, or by recreating the link). Keep this in mind before clearing the `postmeta` too.

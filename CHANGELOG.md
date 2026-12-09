@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `POST /terms` and the WooCommerce endpoints that save terms no longer empty the `description` of a term already on the site that they take over by its slug or name when `description` is left out, nor overwrite the languages that a `description`, `slug` or `acf_fields` map leaves out on it, as was already the case for a term found by `local_key`.
+
 ## [1.2.0] - 2026-11-05
 
 ### Added

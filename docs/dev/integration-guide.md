@@ -955,7 +955,8 @@ every WooCommerce endpoint that saves terms (brands, categories, tags, attribute
 - A translation that already exists keeps every field whose map leaves its language out.
 - Shared values are still written to every existing translation. A term translation is the
   exception: it is written only when the payload has a `name` in its language.
-- A field you leave out keeps its value. On terms, this includes `description`.
+- A field you leave out keeps its value. On terms, this includes `description`, also on a term
+  already on the site without a `local_key` that the request takes over by its slug or name.
 - A language that is in no map is never created. A translation that the same request creates
   still takes the fallback language, so it never starts empty.
 

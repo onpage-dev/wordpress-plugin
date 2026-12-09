@@ -1028,14 +1028,21 @@ class Term
         return is_numeric($error_data) ? (int) $error_data : 0;
     }
 
-    /** Updates the existing term returned by a duplicate insert error, or returns the original error. */
+    /**
+     * Updates the existing term returned by a duplicate insert error, or returns the original error.
+     *
+     * The existing term is written with $adopt_data (see upsertTermData()), and
+     * $updated_existing is set when it is.
+     */
     private static function updateExistingTermFromInsertError(
         \WP_Error $error,
         string $taxonomy,
         array $data,
         string $name,
         ?string $language_code = null,
-        ?string $local_key = null
+        ?string $local_key = null,
+        ?array $adopt_data = null,
+        bool &$updated_existing = false
     ): array|\WP_Error {
         $existing_term_id = self::findTermIdByDataSlug($data, $taxonomy, $language_code, $local_key)
             ?: self::getExistingTermIdFromError($error);
@@ -1067,10 +1074,12 @@ class Term
                 : $inserted;
         }
 
-        $result = self::updateWordPressTerm($existing_term_id, $taxonomy, $data, $name, $language_code);
+        $adopt_data ??= $data;
+        $updated_existing = true;
+        $result = self::updateWordPressTerm($existing_term_id, $taxonomy, $adopt_data, $name, $language_code);
 
         return \is_wp_error($result)
-            ? self::recoverDuplicateSlugUpdate($result, $existing_term_id, $taxonomy, $data, $name, $language_code, $local_key)
+            ? self::recoverDuplicateSlugUpdate($result, $existing_term_id, $taxonomy, $adopt_data, $name, $language_code, $local_key)
             : $result;
     }
 
@@ -1341,14 +1350,25 @@ class Term
         return null;
     }
 
-    /** Creates or updates a term, preferring explicit slug matches over duplicate-name matches. */
+    /**
+     * Creates or updates a term, preferring explicit slug matches over duplicate-name matches.
+     *
+     * $data serves the lookups and the insert. $adopt_data (default $data) is written when a
+     * term the caller did not find is taken over: by its slug here, or by its name after
+     * WordPress refuses the insert with `term_exists`. The caller passes the update-shaped
+     * data there, so a term already on the site is written like a term found by id or
+     * local_key: an omitted description and the languages a map leaves out are kept.
+     * $updated_existing is set when an existing term was written rather than a new one created.
+     */
     private static function upsertTermData(
         int $term_id,
         string $taxonomy,
         array $data,
         string $name,
         ?string $language_code = null,
-        ?string $local_key = null
+        ?string $local_key = null,
+        ?array $adopt_data = null,
+        bool &$updated_existing = false
     ): array|\WP_Error {
         if ($term_id && $language_code) {
             $term_id = self::getTermIdForLanguage($term_id, $taxonomy, $language_code);
@@ -1363,10 +1383,15 @@ class Term
                 ? self::slugTermBelongsToElement($slug_term_id, $term_id, $taxonomy, $local_key)
                 : self::termMatchesLocalKey($slug_term_id, $local_key)
         )) {
+            if (!$term_id && $adopt_data !== null) {
+                $data = $adopt_data;
+            }
             $term_id = $slug_term_id;
         }
 
         if ($term_id) {
+            $updated_existing = true;
+
             // A slug holder of the same element has already replaced $term_id above, so a
             // duplicate slug here is owned by a different term: recovery may only move the
             // write to another term of this element.
@@ -1393,7 +1418,7 @@ class Term
             return $result;
         }
 
-        return self::updateExistingTermFromInsertError($result, $taxonomy, $data, $name, $language_code, $local_key);
+        return self::updateExistingTermFromInsertError($result, $taxonomy, $data, $name, $language_code, $local_key, $adopt_data, $updated_existing);
     }
 
     /** Creates or updates the base-language term. */
@@ -1411,7 +1436,19 @@ class Term
         $keep_unsent_languages = $term_id > 0;
         $data = self::buildTermData($payload, $taxonomy, $payload['base_language'], $keep_unsent_languages);
 
-        $result = self::upsertTermData($term_id, $taxonomy, $data, $base_name, $payload['base_language'], $payload['local_key']);
+        // A term found neither by id nor by local_key may still be one already on the site,
+        // taken over by its slug or name: it is written like a term found by local_key too.
+        $updated_existing = false;
+        $result = self::upsertTermData(
+            $term_id,
+            $taxonomy,
+            $data,
+            $base_name,
+            $payload['base_language'],
+            $payload['local_key'],
+            $keep_unsent_languages ? null : self::buildTermData($payload, $taxonomy, $payload['base_language'], true),
+            $updated_existing
+        );
 
         if (\is_wp_error($result)) {
             throw onpage_http_exception("Term :: Element $element_index :: " . $result->get_error_message(), 500, 'request_failed');
@@ -1421,7 +1458,7 @@ class Term
         self::setTermLocalKey($resolved_term_id, $payload['local_key']);
         self::ensureBaseTermLanguage($resolved_term_id, $taxonomy, $payload['base_language']);
 
-        $base_fields = self::getAcfFieldsForLanguage($payload, $payload['base_language'], $keep_unsent_languages);
+        $base_fields = self::getAcfFieldsForLanguage($payload, $payload['base_language'], $keep_unsent_languages || $updated_existing);
         if (!empty($base_fields)) {
             self::updateAcfFields($resolved_term_id, $taxonomy, $base_fields, $element_index, $payload['base_language']);
         }
@@ -1508,13 +1545,18 @@ class Term
                 $translated_data = self::buildTermData($payload, $taxonomy, (string) $language_code, true);
             }
 
+            // A same-language term found by its name (WordPress refuses the insert with
+            // `term_exists`) is taken over, and written like a term found by local_key too.
+            $updated_existing = false;
             $translated_result = self::upsertTermData(
                 $translated_term_id,
                 $taxonomy,
                 $translated_data,
                 (string) $translated_name,
                 (string) $language_code,
-                $payload['local_key']
+                $payload['local_key'],
+                $keep_unsent_languages ? null : self::buildTermData($payload, $taxonomy, (string) $language_code, true),
+                $updated_existing
             );
 
             if (!\is_wp_error($translated_result)) {
@@ -1540,7 +1582,7 @@ class Term
 
             self::setTermLocalKey($translated_term_id, $payload['local_key']);
 
-            $translated_fields = self::getAcfFieldsForLanguage($payload, (string) $language_code, $keep_unsent_languages);
+            $translated_fields = self::getAcfFieldsForLanguage($payload, (string) $language_code, $keep_unsent_languages || $updated_existing);
             if (!empty($translated_fields)) {
                 self::updateAcfFields($translated_term_id, $taxonomy, $translated_fields, $element_index, $language_code);
             }

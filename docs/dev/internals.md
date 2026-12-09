@@ -811,6 +811,16 @@ When the base term already exists, `buildTermData()` runs with `$keep_unsent_lan
 and so is an omitted `description`. WordPress then keeps the stored values. The ACF fields skip the
 fallback language the same way (see [Fallback language](#3-fallback-language)).
 
+A term found neither by `id` nor by `local_key` can still be one already on the site, which the
+payload takes over: by its slug (see [slug ownership](#slug-ownership)), or by its name when
+`wp_insert_term()` refuses the insert with `term_exists` and `updateExistingTermFromInsertError()`
+updates the term it names. For that case `upsertBaseTerm()` hands `upsertTermData()` a second set
+of args built with `$keep_unsent_languages` (`$adopt_data`), and only a takeover writes them: the
+term gets the same args as a term found by `local_key` (an omitted `description` and a
+`description` or `slug` map without the language are left out), and its ACF fields skip the
+fallback language. A term that is really created still gets the create args,
+with the fallback language.
+
 ### 6. Initializing WPML
 
 If the payload contains translations, the service:
@@ -831,7 +841,9 @@ For each language other than the base language, the service:
   owns it
 - updates the translated term if it exists, otherwise creates it and links it to the base term's
   `trid`. An existing translation keeps the fields whose map leaves its language out, as the base
-  term does
+  term does. So does a same-language term with the translated name that is in no translation group
+  and that WordPress names when it refuses the insert with `term_exists`: it is taken over with the
+  `$adopt_data` args, as in [section 5](#5-saving-the-base-term)
 - saves `local_key` and the ACF fields for that language
 
 Finally `local_key` is written on every member of the translation group, including translations
@@ -859,7 +871,8 @@ overwrite a term that belongs to another element:
   the same `local_key` (`slugTermBelongsToElement()`).
 - **The element has no term yet.** A term found by slug is adopted only when it has no `local_key`
   or the same one (`termMatchesLocalKey()`). An unowned term, for example one auto-created by a
-  product import, is taken over.
+  product import, is taken over, and written like a term found by `local_key` (see
+  [section 5](#5-saving-the-base-term)).
 - **The slug is owned by another element.** The element's own term is updated but keeps its current
   slug. The other term is not touched. There is no error: the response is `200`.
 - **A new term collides with an owned slug.** A distinct term is created instead: WordPress
