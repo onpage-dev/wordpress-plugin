@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `POST /terms` and the WooCommerce endpoints that save terms no longer empty the `description` of a term already on the site that they take over by its slug or name when `description` is left out, nor overwrite the languages that a `description`, `slug` or `acf_fields` map leaves out on it, as was already the case for a term found by `local_key`.
-- With WPML, `POST /terms` and the WooCommerce endpoints that save terms store the name and the description of a term whose slug a term in another language also has as on any other save. They used to store them as sent, with `&` instead of `&amp;` and with the HTML that WordPress filters out of a description.
+- With WPML, `POST /terms` and the WooCommerce endpoints that save terms store the name and the description of a term whose slug a term in another language also has as on any other save. When the request sent that same slug, they used to store them as sent, with `&` instead of `&amp;` and with the HTML that WordPress filters out of a description.
 
 ## [1.2.0] - 2026-11-05
 
