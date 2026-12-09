@@ -816,6 +816,16 @@ as `""` stays in the args, and `wp_update_term()` makes it from the name. The cr
 `forceUpdateTermWithExistingSlug()`, the direct database write used when WPML's duplicate check
 blocks an update, writes `parent` and `description` only when they are in the args, too.
 
+With WPML, terms of different languages may have the same slug, while the duplicate check of
+`wp_update_term()` ignores the language (WPML does not filter `get_term_by()`). Without `slug` in
+the args, `wp_update_term()` checks the stored slug, so such a term fails with
+`duplicate_term_slug` whenever the check finds the other term first. `recoverDuplicateSlugUpdate()`
+then passes it straight to `forceUpdateTermWithExistingSlug()`, which keeps the stored slug and
+writes the rest; the write never moves to the other term. The same holds for a term taken over by
+its name, and for the retry without the slug when the payload slug is owned by another element.
+The direct write stores the name and the description as `wp_update_term()` would
+(`sanitize_term_field()` in the `db` context), but it runs none of the term hooks.
+
 A term found neither by `id` nor by `local_key` can still be one already on the site, which the
 payload takes over: by its slug (see [slug ownership](#slug-ownership)), or by its name when
 `wp_insert_term()` refuses the insert with `term_exists` and `updateExistingTermFromInsertError()`
@@ -879,7 +889,9 @@ overwrite a term that belongs to another element:
   product import, is taken over, and written like a term found by `local_key` (see
   [section 5](#5-saving-the-base-term)).
 - **The slug is owned by another element.** The element's own term is updated but keeps its current
-  slug. The other term is not touched. There is no error: the response is `200`.
+  slug, also when a term in another language has that slug too (see
+  [section 5](#5-saving-the-base-term)). The other term is not touched. There is no error: the
+  response is `200`.
 - **A new term collides with an owned slug.** A distinct term is created instead: WordPress
   generates the slug, or `insertTermWithUniqueSlug()` tries `<slug>-<language>` and numeric
   suffixes when the name collides too. Without WPML, the `duplicate_term_slug` retry never

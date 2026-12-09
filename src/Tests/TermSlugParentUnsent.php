@@ -34,10 +34,13 @@ require_once __DIR__ . '/Support/Keep.php';
  *                 makes from the name
  *   languages     with WPML (`en` default and `it` active), a payload without `slug` keeps the
  *                 slug of every translation, and a map without `it` keeps the Italian one
+ *   shared slug   with WPML, an English and an Italian category with the same slug keep it
+ *                 when the payload leaves `slug` out, whichever is older, found by `local_key`
+ *                 or taken over by name or slug, and both get the rest of the payload
  *
  * The categories taken over are created through `POST /woocommerce/categories` without a
  * `local_key`, as the site or a product import would leave them. Without WPML the language
- * scenario is skipped and the rest runs as is.
+ * and shared slug scenarios are skipped and the rest runs as is.
  *
  * Needs WooCommerce, with brands (`product_brand`), on the test site.
  *
@@ -328,6 +331,99 @@ class TermSlugParentUnsent
         $this->check('languages.map.it.slug.kept', $slug['it'], $this->read(self::CATEGORIES, $it_id)['slug'] ?? null);
     }
 
+    /**
+     * With WPML, an English and an Italian category may have the same slug, while WordPress's
+     * duplicate check on update ignores the language: the one it does not find first used to
+     * fail with `duplicate_term_slug` when the payload left `slug` out, after the base term had
+     * been written. Each case builds the pair through the API (WPML gives the second term the
+     * same slug, since it is free in its language), then sends the group three times without
+     * `slug`: once to take the Italian term over, once more with both terms in one group and the
+     * names unchanged, and once with new names. Both slugs stay, and both terms get the
+     * description and the name; a name with `&` is stored as WordPress stores it (`&amp;`), on
+     * the term written past the duplicate check as on the other one.
+     *
+     *   translation   the English term is older; the Italian one is taken over by its name,
+     *                 then found by `local_key`
+     *   base          the Italian term is older; the English one is found by `local_key`
+     *   base-name     the Italian term is older; the English one is taken over by its name
+     *   base-slug     the Italian term is older; the English one is taken over by its slug,
+     *                 sent as a map without `it`
+     *
+     * Last, the Italian term of the first pair is sent a slug that another category owns: it
+     * keeps its own, shared slug, as a term whose slug is not shared does.
+     */
+    private function assertSharedSlugKept(): void
+    {
+        if (!$this->wpml) {
+            echo "  skipped  shared slug: WPML is not active\n";
+
+            return;
+        }
+
+        foreach (['translation', 'base', 'base-name', 'base-slug'] as $case) {
+            $key = self::key("shared-$case");
+            $slug = self::key("shared-$case-slug");
+            $name = ['en' => "On Page Test SP shared $case", 'it' => "On Page Test SP condiviso $case"];
+            $italian = ['name' => ['it' => $name['it']], 'slug' => ['it' => $slug]];
+            $english = ['name' => ['en' => $name['en']], 'slug' => ['en' => $slug]];
+
+            if ($case === 'translation') {
+                $en_id = $this->save(self::CATEGORIES, ['local_key' => $key] + $english);
+                $it_id = $this->createUnkeyed($italian);
+            } else {
+                $it_id = $this->createUnkeyed($italian);
+                $en_id = $case === 'base'
+                    ? $this->save(self::CATEGORIES, ['local_key' => $key] + $english)
+                    : $this->createUnkeyed($english);
+            }
+
+            // Without the shared slug the case would pass without testing anything.
+            $this->check("shared.$case.precondition.en.slug", $slug, $this->read(self::CATEGORIES, $en_id)['slug'] ?? null);
+            $this->check("shared.$case.precondition.it.slug", $slug, $this->read(self::CATEGORIES, $it_id)['slug'] ?? null);
+
+            $first = ['local_key' => $key, 'name' => $name, 'description' => ['en' => "$case en 1", 'it' => "$case it 1"]];
+            if ($case === 'base-slug') {
+                $first['slug'] = ['en' => $slug];
+            }
+            $second = ['local_key' => $key, 'name' => $name, 'description' => ['en' => "$case en 2", 'it' => "$case it 2"]];
+            $third = [
+                'local_key' => $key,
+                'name' => ['en' => $name['en'] . ' & renamed', 'it' => $name['it'] . ' & renamed'],
+                'description' => ['en' => "$case en 3", 'it' => "$case it 3"],
+            ];
+
+            foreach (['takeover' => $first, 'group' => $second, 'renamed' => $third] as $step => $item) {
+                $response = $this->request('POST', self::CATEGORIES, [$item]);
+                $this->check("shared.$case.$step.status", 200, $response['status']);
+                $this->check("shared.$case.$step.same.term", $en_id, is_array($response['body']) ? ($response['body'][0] ?? null) : null);
+
+                $en = $this->read(self::CATEGORIES, $en_id);
+                $it = $this->read(self::CATEGORIES, $it_id);
+                $this->check("shared.$case.$step.it.in.group", $it_id, $en['translations']['it'] ?? null);
+                $this->check("shared.$case.$step.en.slug.kept", $slug, $en['slug'] ?? null);
+                $this->check("shared.$case.$step.it.slug.kept", $slug, $it['slug'] ?? null);
+                $this->check("shared.$case.$step.en.description.written", $item['description']['en'], $en['description'] ?? null);
+                $this->check("shared.$case.$step.it.description.written", $item['description']['it'], $it['description'] ?? null);
+                $this->check("shared.$case.$step.en.name.written", str_replace('&', '&amp;', $item['name']['en']), $en['name'] ?? null);
+                $this->check("shared.$case.$step.it.name.written", str_replace('&', '&amp;', $item['name']['it']), $it['name'] ?? null);
+            }
+
+            if ($case === 'translation') {
+                $owned = $this->save(self::CATEGORIES, [
+                    'local_key' => self::key('shared-other'),
+                    'name' => ['it' => 'On Page Test SP condiviso altro'],
+                    'slug' => ['it' => self::key('shared-other-slug')],
+                ]);
+                $item = ['slug' => ['it' => self::key('shared-other-slug')], 'description' => ['en' => 'owned en', 'it' => 'owned it']] + $third;
+                $this->check('shared.owned.status', 200, $this->request('POST', self::CATEGORIES, [$item])['status']);
+                $it = $this->read(self::CATEGORIES, $it_id);
+                $this->check('shared.owned.it.slug.kept', $slug, $it['slug'] ?? null);
+                $this->check('shared.owned.it.description.written', 'owned it', $it['description'] ?? null);
+                $this->check('shared.owned.owner.slug.kept', self::key('shared-other-slug'), $this->read(self::CATEGORIES, $owned)['slug'] ?? null);
+            }
+        }
+    }
+
 
 
     // --------------------------------------------------------------------- support
@@ -401,7 +497,8 @@ class TermSlugParentUnsent
         $all = [
             'category-child', 'category-parent', 'brand-child', 'brand-parent', 'terms-child', 'terms-parent',
             'sent-empty', 'sent-values', 'sent-parent', 'sent-other', 'new', 'takeover-slug', 'takeover-name',
-            'takeover-parent', 'languages',
+            'takeover-parent', 'languages', 'shared-translation', 'shared-base', 'shared-base-name',
+            'shared-base-slug', 'shared-other',
         ];
         $keys = array_map([self::class, 'key'], $all);
 
@@ -469,6 +566,7 @@ class TermSlugParentUnsent
                     'assertSentIsWritten',
                     'assertTakeoverKeeps',
                     'assertLanguagesKeep',
+                    'assertSharedSlugKept',
                 ];
                 foreach ($scenarios as $scenario) {
                     try {

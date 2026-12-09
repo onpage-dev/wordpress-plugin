@@ -1189,6 +1189,14 @@ class Term
             return $error;
         }
 
+        // Without a slug in $data, wp_update_term() checked the term's stored slug and found it
+        // on another term: with WPML, terms of different languages may share a slug, while the
+        // core check ignores the language. The term keeps its slug and gets the other fields,
+        // and the write never moves to the other term.
+        if (!array_key_exists('slug', $data)) {
+            return self::forceUpdateTermWithExistingSlug($error, $term_id, $taxonomy, $data, $name);
+        }
+
         $data_slug = self::getDataSlug($data);
         if ($data_slug === null) {
             return $error;
@@ -1234,7 +1242,11 @@ class Term
         return $error;
     }
 
-    /** Last-resort update when WPML duplicate checks block a term that already owns the requested slug. */
+    /**
+     * Last-resort update when WPML duplicate checks block a term that already owns the requested slug.
+     *
+     * A $data without a slug requests the stored one, as wp_update_term() does.
+     */
     private static function forceUpdateTermWithExistingSlug(
         \WP_Error $error,
         int $term_id,
@@ -1246,18 +1258,19 @@ class Term
             return $error;
         }
 
+        $keeps_slug = !array_key_exists('slug', $data);
         $data_slug = self::getDataSlug($data);
-        if ($data_slug === null) {
+        if (!$keeps_slug && $data_slug === null) {
             return $error;
         }
 
         global $wpdb;
 
-        $slug = \sanitize_title($data_slug);
         $current_slug = $wpdb->get_var($wpdb->prepare(
             "SELECT slug FROM {$wpdb->terms} WHERE term_id = %d",
             $term_id
         ));
+        $slug = $keeps_slug ? $current_slug : \sanitize_title((string) $data_slug);
         if (!is_string($current_slug) || $current_slug !== $slug) {
             return $error;
         }
@@ -1271,10 +1284,12 @@ class Term
             return $error;
         }
 
+        // Name and description get the sanitizing wp_update_term() applies (sanitize_term() in
+        // the 'db' context, then wp_unslash()), so this write stores what it would.
         $term_updated = $wpdb->update(
             $wpdb->terms,
             [
-                'name' => $name,
+                'name' => self::sanitizeTermFieldForDb('name', $name, $term_id, $taxonomy),
                 'slug' => $slug,
             ],
             ['term_id' => $term_id],
@@ -1293,7 +1308,8 @@ class Term
             $taxonomy_formats[] = '%d';
         }
         if (array_key_exists('description', $data)) {
-            $taxonomy_data['description'] = is_scalar($data['description']) ? (string) $data['description'] : '';
+            $description = is_scalar($data['description']) ? (string) $data['description'] : '';
+            $taxonomy_data['description'] = self::sanitizeTermFieldForDb('description', $description, $term_id, $taxonomy);
             $taxonomy_formats[] = '%s';
         }
 
@@ -1316,6 +1332,12 @@ class Term
             'term_id' => $term_id,
             'term_taxonomy_id' => $term_taxonomy_id,
         ];
+    }
+
+    /** A term field as wp_update_term() stores it: sanitize_term_field() in the 'db' context, unslashed. */
+    private static function sanitizeTermFieldForDb(string $field, string $value, int $term_id, string $taxonomy): string
+    {
+        return (string) \wp_unslash(\sanitize_term_field($field, $value, $term_id, $taxonomy, 'db'));
     }
 
     /** Finds an existing term by the explicit slug provided in term data. */
@@ -1421,7 +1443,12 @@ class Term
                 $data_without_slug = $data;
                 unset($data_without_slug['slug']);
 
-                return self::updateWordPressTerm($term_id, $taxonomy, $data_without_slug, $name, $language_code);
+                $result = self::updateWordPressTerm($term_id, $taxonomy, $data_without_slug, $name, $language_code);
+
+                // The current slug may itself be shared with another term (see recoverDuplicateSlugUpdate()).
+                return \is_wp_error($result)
+                    ? self::recoverDuplicateSlugUpdate($result, $term_id, $taxonomy, $data_without_slug, $name, $language_code, $local_key, $term_id)
+                    : $result;
             }
 
             return $result;
