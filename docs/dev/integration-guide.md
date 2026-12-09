@@ -1262,8 +1262,9 @@ Two sources can answer with a code outside this table:
   else.
 - **`parent: 0` is rejected on `product_cat` and `product_brand`** (`400 invalid_param`). There
   `parent` is a `local_key`, and `0` is not a valid key. On `product_tag`, `pa_*` and `POST /terms`
-  `parent` is a raw WordPress term id, so `0` does mean top level. `null`, or omitting the key,
-  means top level everywhere. Prefer that. On `POST /terms`, anything other than a term ID, `0` or
+  `parent` is a raw WordPress term id, so `0` does mean top level. `null` means top level
+  everywhere. Prefer that. Omitting the key puts a new term at the top level and leaves an existing
+  term under its parent. On `POST /terms`, anything other than a term ID, `0` or
   `null` is `400 invalid_param`, and a term ID that does not exist is `404 not_found`.
 - **An inactive language is dropped with no error.** A language map key that is not active on the
   site is ignored, and the call answers `200`. Filter your maps with `GET /languages` first (see
