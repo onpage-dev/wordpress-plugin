@@ -22,8 +22,10 @@ Current version: **1.2.1**. The project follows [Semantic Versioning](https://se
 - How to cut a release: [RELEASE.md](RELEASE.md)
 - Published versions: [GitHub Releases](https://github.com/onpage-dev/wordpress-plugin/releases).
   To install, upload the `onpage-X.Y.Z.zip` attached to a release under **Plugins** in WordPress.
-- The plugin is not on wordpress.org, and WordPress never offers updates for it. To update, upload
-  the archive of the new release the same way.
+- The plugin is not on wordpress.org. From 1.0.3 on, WordPress offers new releases as a regular
+  plugin update, under **Plugins** and **Dashboard → Updates**, with one-click and automatic
+  updates (see [Updating the plugin](docs/user/guide.md#updating-the-plugin)). A site on 1.0.2 or
+  earlier is updated by hand: upload the archive of the new release the same way.
 
 ## Requirements
 
