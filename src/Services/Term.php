@@ -902,6 +902,57 @@ class Term
         return $translated_id ?: (self::buildTranslationsMap($parent_id, $taxonomy)[$language_code] ?? 0);
     }
 
+    /**
+     * The term WordPress names when it refuses to insert $name under $parent in $language_code
+     * with `term_exists`, or 0: the first term of that level whose name matches without case,
+     * provided one matches exactly, in the language WPML scopes the query to (wp_insert_term()).
+     */
+    private static function findTermIdNamedAtLevel(string $name, string $taxonomy, int $parent, string $language_code): int
+    {
+        $terms = Wpml::runWithLanguage($language_code, fn(): mixed => \get_terms([
+            'taxonomy' => $taxonomy,
+            'name' => $name,
+            'parent' => $parent,
+            'hide_empty' => false,
+            'update_term_meta_cache' => false,
+        ]));
+        if (!is_array($terms)) {
+            return 0;
+        }
+
+        $stored_name = self::sanitizeTermFieldForDb('name', $name, 0, $taxonomy);
+        $match = 0;
+        $exact = false;
+        foreach ($terms as $term) {
+            if (!$term instanceof \WP_Term) {
+                continue;
+            }
+            if (!$match && strtolower($term->name) === strtolower($stored_name)) {
+                $match = (int) $term->term_id;
+            }
+            $exact = $exact || $term->name === $stored_name;
+        }
+
+        return $exact ? $match : 0;
+    }
+
+    /**
+     * The term named $name under $parent that an insert there would take over, or 0: the one
+     * WordPress names (findTermIdNamedAtLevel()), under the rules of
+     * updateExistingTermFromInsertError(): in this language or in none, with no local_key or
+     * this one.
+     */
+    private static function findTermToTakeOverByName(string $name, string $taxonomy, int $parent, string $language_code, ?string $local_key): int
+    {
+        $term_id = self::findTermIdNamedAtLevel($name, $taxonomy, $parent, $language_code);
+
+        return $term_id
+            && self::canUseTermForLanguage($term_id, $taxonomy, $language_code)
+            && self::termMatchesLocalKey($term_id, $local_key)
+            ? $term_id
+            : 0;
+    }
+
     /** Resolves slugs without reusing the exact base/shared slug for translated terms. */
     private static function getSlugForLanguage(array $payload, ?string $language_code): mixed
     {
@@ -1598,6 +1649,7 @@ class Term
             $translated_term_id = $local_key_term_id
                 ?: ($translated_term_taxonomy_id ? self::getTermIdByTaxonomyId($translated_term_taxonomy_id, $taxonomy) : 0);
 
+            $slug_term_id = 0;
             if (!$translated_term_id) {
                 // A slug match may be adopted only when no other element owns it (see
                 // termMatchesLocalKey()); otherwise a distinct translation is created.
@@ -1605,12 +1657,24 @@ class Term
                 $translated_term_id = ($slug_term_id && self::termMatchesLocalKey($slug_term_id, $payload['local_key'])) ? $slug_term_id : 0;
             }
 
+            $unsent_parent_for_language = (!$translated_term_id && $unsent_parent_id > 0)
+                ? self::findUnsentParentForLanguage($unsent_parent_id, $taxonomy, (string) $language_code)
+                : 0;
+
+            // The insert below runs under that parent, so WordPress looks there for a term with the
+            // translated name to take over. Up to 1.2.0 it ran at the top level: a term found there
+            // is still taken over when that parent has none, rather than created a second time.
+            if ($unsent_parent_for_language > 0 && !$slug_term_id
+                && !self::findTermIdNamedAtLevel((string) $translated_name, $taxonomy, $unsent_parent_for_language, (string) $language_code)) {
+                $translated_term_id = self::findTermToTakeOverByName((string) $translated_name, $taxonomy, 0, (string) $language_code, $payload['local_key']);
+            }
+
             $keep_unsent_languages = $translated_term_id > 0;
             if ($keep_unsent_languages) {
                 $translated_data = self::buildTermData($payload, $taxonomy, (string) $language_code, true);
-            } elseif ($unsent_parent_id > 0) {
+            } elseif ($unsent_parent_for_language > 0) {
                 // Only the insert args: a term taken over by its name keeps its own parent ($adopt_data).
-                $translated_data['parent'] = self::findUnsentParentForLanguage($unsent_parent_id, $taxonomy, (string) $language_code);
+                $translated_data['parent'] = $unsent_parent_for_language;
             }
 
             // A same-language term found by its name (WordPress refuses the insert with

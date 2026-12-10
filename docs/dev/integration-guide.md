@@ -960,7 +960,9 @@ every WooCommerce endpoint that saves terms (brands, categories, tags, attribute
   by its slug or name. Send `slug: ""` to make the slug from the name again, and `parent: null`
   (`0` on `POST /terms`) to move a term to the top level. A translation that the request creates
   while `parent` is left out goes under the translation of the parent that the base term keeps,
-  or to the top level when that parent has no translation in its language.
+  or to the top level when that parent has no translation in its language. A same-language term
+  with the translated name, under that translation or at the top level, is taken over instead
+  and keeps its parent.
 - A language that is in no map is never created. A translation that the same request creates
   still takes the fallback language, so it never starts empty.
 

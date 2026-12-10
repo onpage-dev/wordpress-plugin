@@ -863,7 +863,11 @@ For each language other than the base language, the service:
   stored parent in that language, by the parent's `local_key` (as `getParentForLanguage()` does
   for a sent parent, without its fallback to another language) or else by its WPML translation,
   and the top level when there is none. Only the insert args get it, so a term taken over by its
-  name keeps its own parent
+  name keeps its own parent. The insert takes over a term with the translated name under that
+  parent; when there is none, `findTermToTakeOverByName()` looks at the top level, where the insert
+  ran up to 1.2.0, with the rules of `updateExistingTermFromInsertError()` (the term WordPress
+  would name, in that language or in none, with no other `local_key`), so the term already on the
+  site is taken over instead of created again
 - saves `local_key` and the ACF fields for that language
 
 Finally `local_key` is written on every member of the translation group, including translations

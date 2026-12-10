@@ -259,7 +259,9 @@ logging is silently disabled. `logs/` is in `.gitignore`.
   older, found by `local_key` or taken over by name or slug. It also checks that a translation
   created with `parent` left out goes under the parent's Italian term, in a separate request and
   in the same one as its parent, or to the top level when the parent has none, while an existing
-  translation keeps its own parent. Without WPML it skips those parts.
+  translation keeps its own parent, and that an Italian term with the translated name is taken
+  over with its parent and slug, under the parent's Italian term first, then at the top level.
+  Without WPML it skips those parts.
 - **`TrashRestore.php`** checks that `status: "trash"` on `POST /posts` and
   `POST /woocommerce/products` moves the element to the trash with no title or name, that a second
   trash request is harmless, that a re-import without `status` leaves it in the trash, and that a

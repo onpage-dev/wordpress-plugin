@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.2.1] - 2026-12-09
 
 ### Changed
-- **Breaking:** `POST /terms` and the WooCommerce endpoints that save terms keep the `slug` and `parent` of an existing term that the request leaves out, where they made the slug from the name again and moved the term to the top level; send `slug: ""` or `parent: null` (`0` on `POST /terms`) for that. With WPML, a translation that such a request creates goes under the translation of the parent that the base term keeps, or to the top level when that parent has no translation in its language.
+- **Breaking:** `POST /terms` and the WooCommerce endpoints that save terms keep the `slug` and `parent` of an existing term that the request leaves out, where they made the slug from the name again and moved the term to the top level; send `slug: ""` or `parent: null` (`0` on `POST /terms`) for that. With WPML, a translation that such a request creates goes under the translation of the parent that the base term keeps, or to the top level when that parent has no translation in its language; a same-language term with the translated name, under that translation or at the top level, is taken over instead and keeps its parent.
 
 ### Fixed
 - `POST /terms` and the WooCommerce endpoints that save terms no longer empty the `description` of a term already on the site that they take over by its slug or name when `description` is left out, nor overwrite the languages that a `description`, `slug` or `acf_fields` map leaves out on it, as was already the case for a term found by `local_key`.

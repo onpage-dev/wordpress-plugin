@@ -433,6 +433,10 @@ class TermSlugParentUnsent
      * with the parent unmapped; to the top level when that parent has no Italian term. An
      * existing translation keeps its own parent, here one the resolution would not give. Last,
      * a parent and its child get `it` in the same request.
+     *
+     * A same-language term with the translated name is taken over before anything is created:
+     * under the parent's Italian term first, then at the top level, where 1.2.0 looked. It
+     * keeps its own parent and slug.
      */
     private function assertNewTranslationParent(): void
     {
@@ -456,6 +460,30 @@ class TermSlugParentUnsent
         $this->check('translation.new.created', true, $child_it > 0);
         $this->check('translation.new.under.parent.it', $parent_it, $parent_of($child_it));
         $this->check('translation.new.base.parent.kept', $parent, $parent_of($child));
+
+        // An Italian term with the translated name, at the top level and in no group, is taken
+        // over as 1.2.0 did, with its parent and slug, instead of getting a second Italian term
+        // under the parent's one.
+        $loose = $this->createUnkeyed(['name' => ['it' => $name('loose')['it']]]);
+        $loose_before = $this->read(self::CATEGORIES, $loose);
+        $this->check('translation.toplevel.precondition.top', 0, $loose_before['parent'] ?? null);
+        $loose_child = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-loose'), 'name' => ['en' => $name('loose')['en']], 'parent' => self::key('tr-parent')]);
+        $this->save(self::CATEGORIES, ['local_key' => self::key('tr-loose'), 'name' => $name('loose')]);
+        $loose_after = $this->read(self::CATEGORIES, $loose);
+        $this->check('translation.toplevel.taken.over', $loose, $italian($loose_child));
+        $this->check('translation.toplevel.parent.kept', 0, $loose_after['parent'] ?? null);
+        $this->check('translation.toplevel.slug.kept', $loose_before['slug'] ?? null, $loose_after['slug'] ?? null);
+        $this->check('translation.toplevel.base.parent.kept', $parent, $parent_of($loose_child));
+
+        // With a term of that name under the parent's Italian term too, that one comes first.
+        $nested = $this->createUnkeyed(['name' => ['it' => $name('both')['it']], 'parent' => self::key('tr-parent')]);
+        $top = $this->createUnkeyed(['name' => ['it' => $name('both')['it']]]);
+        $this->check('translation.nested.precondition.nested', $parent_it, $parent_of($nested));
+        $this->check('translation.nested.precondition.top', 0, $parent_of($top));
+        $both = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-both'), 'name' => ['en' => $name('both')['en']], 'parent' => self::key('tr-parent')]);
+        $this->save(self::CATEGORIES, ['local_key' => self::key('tr-both'), 'name' => $name('both')]);
+        $this->check('translation.nested.taken.over', $nested, $italian($both));
+        $this->check('translation.nested.top.left.out', null, $this->read(self::CATEGORIES, $top)['local_key'] ?? null);
 
         // The parent has no Italian term: the new translation goes to the top level.
         $lone = $this->save(self::CATEGORIES, ['local_key' => self::key('tr-lone'), 'name' => ['en' => $name('lone')['en']]]);
@@ -562,7 +590,7 @@ class TermSlugParentUnsent
             'category-child', 'category-parent', 'brand-child', 'brand-parent', 'terms-child', 'terms-parent',
             'sent-empty', 'sent-values', 'sent-parent', 'sent-other', 'new', 'takeover-slug', 'takeover-name',
             'takeover-parent', 'languages', 'shared-translation', 'shared-base', 'shared-base-name',
-            'shared-base-slug', 'shared-other', 'tr-child', 'tr-orphan', 'tr-batch-child', 'tr-parent', 'tr-lone',
+            'shared-base-slug', 'shared-other', 'tr-child', 'tr-orphan', 'tr-batch-child', 'tr-loose', 'tr-both', 'tr-parent', 'tr-lone',
             'tr-other', 'tr-batch-parent',
         ];
         $keys = array_map([self::class, 'key'], $all);
