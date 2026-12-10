@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.2.1] - 2026-12-09
+## [1.3.0] - 2026-12-10
 
 ### Changed
 - **Breaking:** `POST /terms` and the WooCommerce endpoints that save terms keep the `slug` and `parent` of an existing term that the request leaves out, where they made the slug from the name again and moved the term to the top level; send `slug: ""` or `parent: null` (`0` on `POST /terms`) for that. With WPML, a translation that such a request creates goes under the translation of the parent that the base term keeps, or to the top level when that parent has no translation in its language; a same-language term with the translated name, under that translation or at the top level, is taken over instead and keeps its parent.
@@ -91,7 +91,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /migration` to upgrade the data already on a site after a change of internal format.
 - Requirements: WordPress 7.1, PHP 8.2 and an active Advanced Custom Fields. Without ACF the plugin registers no routes and shows a notice in the admin.
 
-[1.2.1]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.2.1
+[1.3.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.3.0
 [1.2.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.2.0
 [1.1.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.1.0
 [1.0.4]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.0.4
