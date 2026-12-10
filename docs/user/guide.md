@@ -120,8 +120,9 @@ The plugin is not on wordpress.org. You get it as a .zip file from the
 [GitHub releases page](https://github.com/onpage-dev/wordpress-plugin/releases).
 
 - Install it under **Plugins > Add New > Upload Plugin**.
-- WordPress never offers updates for it. To update, upload the .zip of the new version the same
-  way.
+- From 1.0.3 on, WordPress offers new versions as a regular plugin update, with one-click and
+  automatic updates (see [Updating the plugin](#updating-the-plugin)). A site on 1.0.2 or earlier
+  is updated by hand: upload the .zip of the new version the same way.
 - The plugin creates no database tables and has no setup step. It works as soon as it is active.
 
 ## API security
