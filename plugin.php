@@ -53,6 +53,8 @@ require_once __DIR__ . '/src/Services/TermRepository.php';
 require_once __DIR__ . '/src/Services/Term.php';
 require_once __DIR__ . '/src/Services/Taxonomy.php';
 require_once __DIR__ . '/src/Services/RemoteMedia.php';
+require_once __DIR__ . '/src/Services/MediaUsage.php';
+require_once __DIR__ . '/src/Services/MediaPrune.php';
 require_once __DIR__ . '/src/Services/Migration.php';
 require_once __DIR__ . '/src/Services/Index.php';
 require_once __DIR__ . '/src/Services/Language.php';

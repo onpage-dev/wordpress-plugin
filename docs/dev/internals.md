@@ -36,7 +36,7 @@ element to a service in `src/Services/`.
 | `FieldGroup.php` | ACF field groups | List field groups. Create or update field groups and their fields. Set WPML-related options. Delete field groups by ID or title. |
 | `PostType.php` | ACF post types | List, upsert and delete post types registered through ACF. |
 | `Taxonomy.php` | ACF taxonomies | List, upsert and delete taxonomies registered through ACF, with translated labels. |
-| `Media.php` | Media Library | List attachments, upload files, link remote files to ACF fields, delete attachments. |
+| `Media.php` | Media Library | List attachments, upload files, link remote files to ACF fields, delete attachments. List and delete the unused files imported by On Page® (`/media/unused`, through `MediaPrune`). |
 | `Migration.php` | `POST /migration` | One-off data upgrades after a change of internal format. |
 | `Index.php` | `DELETE /indexes` | Remove every `local_key` association from posts and terms. |
 | `Language.php` | `GET /languages` | List the active WPML languages, default first, and whether WPML is active. Read-only. |
@@ -993,6 +993,54 @@ size or modification time changes.
 `[]` is a no-op. It deletes attachments with `wp_delete_attachment()`. With `?ignore`, a missing
 attachment is skipped, but its leftover index meta (`_onpage_file_token`, `_onpage_source_url`) is
 still removed.
+
+### `file_prune` and `/media/unused`: `MediaPrune` and `MediaUsage`
+
+Why: a file On Page® generates again gets a new storage segment, so every save imported a new
+attachment (`name-1.pdf`, `name-2.pdf`, …) and the old one stayed in the library. The API side is
+documented in [API.md](../API.md#pruning-replaced-files-file_prune).
+
+`MediaUsage` answers "is this attachment still used?". It has two layers:
+
+- **Text rules**, with no database: `idsInValue()` (a whole-number value, or the values of a
+  serialized PHP, JSON or comma-list value; keys and serialized string lengths are not values),
+  `idsInContent()` (editor markup), `uploadPathsInText()` (paths under `uploads/`, with image size
+  suffixes removed). They are covered offline by `src/Tests/MediaUsageReferences.php`.
+- **Units.** `resolveUnits()` groups an attachment imported by On Page® (it carries the index meta)
+  with its WPML media translations, found through `icl_translations`. WPML Media Translation gives
+  each language a copy sharing the original's file, and a post refers to the copy of its language,
+  which has no index meta. A unit is used, kept and deleted as a whole. `loadUnitFiles()` drops a
+  unit whose members do not all share one file, or whose file another attachment also holds: those
+  are never deleted.
+- **Usage check.** `findUnused()` checks units by chunks of 100. For each table (post meta of posts
+  that are not attachments or revisions, trashed included; post content; term meta; options without
+  transients) one keyset-paginated query narrows the rows with `LIKE '%<id>%'` and
+  `LIKE '%<file stem>%'`, then the text rules decide in PHP. Options are read as structured values
+  only for `theme_mods_*`, `options_*` and `widget_*`: other options are blobs full of unrelated
+  numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.
+
+The rule is cautious on purpose: a false "used" leaves a file in the library, which the next
+`/media/unused` run catches; a false "unused" would break a page. Numbers that only look like an
+attachment ID (a term ID in a structured meta value, a plugin counter option) therefore keep a file.
+
+`MediaPrune` holds the two entry points:
+
+- **`file_prune` on saves.** The post, product and variation controllers wrap each element in
+  `MediaPrune::saveElement()`. When the element has `file_prune: true`, filters on
+  `add_post_metadata`, `update_post_metadata` and `delete_post_metadata` record, before the first
+  meta write of each post in the request, the units the post refers to
+  (`MediaUsage::onPageAttachmentsOfPost()`). Hooking meta writes covers every code path that saves
+  media (ACF, featured image, WooCommerce image and gallery, translations, variations) without
+  touching them. After the last element the controller calls `MediaPrune::flush()`: it reads the same
+  posts again, takes the units referred to before and not after, keeps the unused ones
+  (`findUnused()`) and deletes them, WPML copies first so the shared file goes with the last one
+  (WPML's `wp_delete_file` filter keeps a file while another attachment points to it). On an
+  exception the controller calls `reset()`: nothing is deleted. The deleted IDs go in the
+  `X-OnPage-Pruned-Media` header; the response body is unchanged.
+- **`GET` and `DELETE /media/unused`.** `walkUnused()` walks the attachments that carry the index meta
+  by ascending ID, in batches of 100, until the limit or a 20-second budget, and returns a
+  `next_after` cursor. A cursor rather than pages because the total is not known until the whole
+  library is checked. `DELETE` with a list of IDs checks only those and explains each skip.
 
 ### `RemoteMedia::urlToMediaLibrary()`: remote imports
 

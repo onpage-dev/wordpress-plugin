@@ -58,6 +58,9 @@ $router->bind('DELETE', '/media', [MediaController::class, 'delete'], AuthMiddle
 
 $router->bind('POST', '/media/link', [MediaController::class, 'link'], AuthMiddleware::class);
 
+$router->bind('GET', '/media/unused', [MediaController::class, 'listUnused'], AuthMiddleware::class);
+$router->bind('DELETE', '/media/unused', [MediaController::class, 'deleteUnused'], AuthMiddleware::class);
+
 $router->bind('POST', '/migration', [MigrationController::class, 'run'], AuthMiddleware::class);
 
 $router->bind('DELETE', '/indexes', [IndexController::class, 'delete'], AuthMiddleware::class);

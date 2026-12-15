@@ -7,6 +7,7 @@ namespace OnPage\Controllers;
 
 
 use OnPage\Services\Media as MediaService;
+use OnPage\Services\MediaPrune;
 
 
 
@@ -59,5 +60,25 @@ class Media
     public function link(\WP_REST_Request $request): \WP_REST_Response
     {
         return new \WP_REST_Response(MediaService::linkFromRequest($request), 200);
+    }
+
+    /**
+     * REST: lists the attachments imported by On Page® that nothing uses, by ascending ID.
+     *
+     * @param \WP_REST_Request $request Request with optional `after`, `per_page`, `post_id`, `mime_type` query params.
+     */
+    public function listUnused(\WP_REST_Request $request): \WP_REST_Response
+    {
+        return new \WP_REST_Response(MediaPrune::listUnusedFromRequest($request), 200);
+    }
+
+    /**
+     * REST: deletes unused attachments imported by On Page®: the listed IDs, or up to `limit` of them.
+     *
+     * @param \WP_REST_Request $request Request with an optional JSON array of attachment IDs.
+     */
+    public function deleteUnused(\WP_REST_Request $request): \WP_REST_Response
+    {
+        return new \WP_REST_Response(MediaPrune::deleteUnusedFromRequest($request), 200);
     }
 }

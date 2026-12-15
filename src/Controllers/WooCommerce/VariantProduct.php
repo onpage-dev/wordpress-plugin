@@ -7,6 +7,7 @@ namespace OnPage\Controllers\WooCommerce;
 
 
 use OnPage\Services\Input;
+use OnPage\Services\MediaPrune;
 use OnPage\Services\WooCommerce\VariantProduct as WooCommerceVariantProduct;
 
 
@@ -27,12 +28,18 @@ class VariantProduct
 
         try {
             foreach ($body as $i => $params) {
-                $ids[] = WooCommerceVariantProduct::save(Input::requireObjectElement($params, 'WooCommerce Variant Product', $i), $i);
+                $params = Input::requireObjectElement($params, 'WooCommerce Variant Product', $i);
+                $prune = MediaPrune::flagFromParams($params, 'WooCommerce Variant Product', $i);
+                $ids[] = MediaPrune::saveElement($prune, static fn(): int => WooCommerceVariantProduct::save($params, $i));
             }
 
             // Resync each touched variable parent once, instead of per variation.
             WooCommerceVariantProduct::flushDeferredParentSyncs();
+
+            $pruned = MediaPrune::flush();
         } catch (\Throwable $e) {
+            MediaPrune::reset();
+
             // Best-effort sync of parents touched before the failure, preserving the original error.
             try {
                 WooCommerceVariantProduct::flushDeferredParentSyncs();
@@ -43,7 +50,10 @@ class VariantProduct
             throw $e;
         }
 
-        return new \WP_REST_Response($ids, 200);
+        $response = new \WP_REST_Response($ids, 200);
+        MediaPrune::addHeader($response, $pruned);
+
+        return $response;
     }
 
     /** REST: deletes WooCommerce product variations by local_key; optional `ignore` query. */

@@ -70,6 +70,8 @@ In the **Notes** column, *Paginated* marks the only two endpoints that paginate.
 | Media | `POST` | [`/media`](#post-media) | Upload files (`multipart/form-data`) | |
 | Media | `POST` | [`/media/link`](#post-medialink) | Import files by URL and link them to a post's ACF field | |
 | Media | `DELETE` | [`/media`](#delete-media) | Delete attachments by ID | `?ignore` |
+| Media | `GET` | [`/media/unused`](#get-mediaunused) | List the files imported by On Page® that nothing uses | Cursor (`after`) |
+| Media | `DELETE` | [`/media/unused`](#delete-mediaunused) | Delete the files imported by On Page® that nothing uses | |
 | Taxonomies | `GET` | [`/taxonomies`](#get-taxonomies) | List all ACF taxonomies | |
 | Taxonomies | `POST` | [`/taxonomies`](#post-taxonomies) | Create or update ACF taxonomies | |
 | Taxonomies | `DELETE` | [`/taxonomies`](#delete-taxonomies) | Delete taxonomies by ID or slug | `?ignore` |
@@ -230,6 +232,29 @@ The site's own host and hosts allowed by the WordPress filter `http_request_host
 **Size limit.** A remote file larger than 512 MB returns `413 file_too_large`, and nothing is imported. A site can change the limit with the `onpage_remote_media_max_bytes` filter (bytes; `0` or a negative value removes it).
 
 **Timeout.** A download times out after 45 seconds. Files in `downloads` of `POST /woocommerce/products` use a 12-second timeout.
+
+### Pruning replaced files (`file_prune`)
+
+A file that On Page® generates again (a datasheet PDF rendered every night, for example) gets a new storage segment each time, so the plugin imports it as a new attachment and WordPress saves it as `name-1.pdf`, `name-2.pdf`, and so on. The old attachment stays in the Media Library. `file_prune` removes it.
+
+`file_prune` is accepted on every element of `POST /posts`, `POST /woocommerce/products` and `POST /woocommerce/variant-products`:
+
+| Value | Behaviour |
+| --- | --- |
+| absent, `null` or `false` | Default. Nothing is deleted, as before. |
+| `true` | At the end of the request, the attachments that the saved elements stopped using are deleted, when nothing else uses them. |
+| anything else | `400 invalid_param` (`Parameter 'file_prune' must be a boolean`). |
+
+Rules:
+
+- **What counts as replaced.** The plugin reads the attachments each saved post refers to before the request writes it, and again after the whole request: one it referred to before and no longer does is a candidate. This covers ACF `image`, `file` and `gallery` fields, inside `repeater`, `group` and `flexible_content` too, the featured image, the product image and gallery, and the WPML translations and variations the request writes. A file that moves from one element to another in the same request is not deleted.
+- **Only files imported by On Page®.** A candidate must carry `_onpage_file_token` or `_onpage_source_url` (see [Remote file imports](#remote-file-imports)). Files uploaded by hand in WordPress are never deleted.
+- **Only files nothing uses.** A candidate is kept when any of these refers to it: the meta of a post that is not an attachment or a revision, trashed posts included (so a restored post finds its files again); the content of such a post (its URL, or `wp-image-N`, `"id":N`, `ids="…"`, `attachment_id=N`); term meta; an option holding its ID as the whole value or its URL, and, for `theme_mods_*`, `options_*` (ACF option pages) and `widget_*`, its ID anywhere in the value. The check is cautious: something that only looks like a reference also keeps the file.
+- **WPML Media Translation.** A file and its per-language copies (attachments sharing the same file) are one unit: kept if any of them is used, deleted together otherwise. A file shared with any other attachment is kept.
+- **Failures do not fail the save.** The posts are saved first. An attachment WordPress refuses to delete is left in place. If the request fails, nothing is deleted.
+- **Response.** The body does not change. The deleted attachment IDs, WPML copies included, are listed in the `X-OnPage-Pruned-Media` response header (comma separated); the header is absent when nothing was deleted.
+
+To clean up files left over from earlier saves, use [`GET /media/unused`](#get-mediaunused) and [`DELETE /media/unused`](#delete-mediaunused), which apply the same rules to the whole Media Library.
 
 ### Pagination
 
@@ -931,6 +956,7 @@ How the target post is resolved:
 | `thumbnail` | no | The featured image: a URL or an `attachment_id`, or a WPML language map of them. `null`, `""`, `0` or `"0"` removes it. The post type must support featured images (`thumbnail` in its `supports`), otherwise `400 invalid_param`. See [Featured image](#featured-image). |
 | `files` | no | Map `acf_field_name => URL or attachment_id`. `null` or `""` as a value does not clear the field: it returns `400 input_invalid`. |
 | `acf_fields` | no | See [Handling `acf_fields`](#handling-acf_fields). |
+| `file_prune` | no | `true` deletes the files this save replaces, when nothing else uses them. Default `false`. See [Pruning replaced files](#pruning-replaced-files-file_prune). |
 | `term` | no | Term assignments per taxonomy. |
 | `terms` | no | Alias of `term`. When both are sent, `term` wins and `terms` is ignored. |
 
@@ -2181,6 +2207,10 @@ The allowed values of `stock_status`, `backorders`, `catalog_visibility` and `ta
   - if omitted, the gallery is unchanged; `gallery: []` or `gallery: null` empties it;
   - it can be a WPML language map of lists, for example `{ "en": ["https://cdn.example.com/en/1.jpg"], "it": ["https://cdn.example.com/it/1.jpg"] }`. Each translation receives its own gallery. The resolved value for each language must be a list of URLs (an object or a single string returns `400 invalid_param`).
 
+#### `file_prune`
+
+`true` deletes the files this save replaces (product image, gallery, ACF files, on every translation), when nothing else uses them. Default `false`. See [Pruning replaced files](#pruning-replaced-files-file_prune).
+
 #### `attributes`
 
 - Replaces the product's whole set of **custom** attributes with the ones sent. A value can be a string/number, a list of values or a WPML language map.
@@ -2502,6 +2532,10 @@ Body:
 - Keys must be ACF technical names or ACF field keys that exist on the variation's field group. Unknown fields return `400 invalid_param`.
 - An `image` or `file` ACF field with a valid URL is imported or reused from the Media Library, and the field stores the `attachment_id`. To clear an `image` or `file` field, pass `null`, an empty string, `0` or `"0"`.
 - Every value in `acf_fields` accepts a WPML language map. Each translated variation receives the value for its language.
+
+#### `file_prune`
+
+`true` deletes the files this save replaces (the variation image, ACF files), when nothing else uses them. Default `false`. See [Pruning replaced files](#pruning-replaced-files-file_prune).
 
 #### Side effects
 
@@ -2982,6 +3016,110 @@ Main errors:
 - `400 invalid_param` if the body is not a JSON array (`Media :: Request body must be a JSON array`) or contains invalid IDs.
 - `404 not_found` if an attachment does not exist and `ignore` is not set.
 - `500 delete_failed` if WordPress fails to delete an attachment.
+
+### GET `/media/unused`
+
+Lists the attachments imported by On Page® that nothing uses any more: the files [`file_prune`](#pruning-replaced-files-file_prune) would delete. Nothing is changed. Use it to see what [`DELETE /media/unused`](#delete-mediaunused) would remove.
+
+**Pagination:** by cursor, not by page. The check is done while the library is walked, so the total is not known in advance.
+
+Optional query:
+
+```text
+?after=0
+?per_page=100
+?post_id=321
+?mime_type=application/pdf
+```
+
+| Parameter | Description |
+| --- | --- |
+| `after` | Start after this attachment ID. Default `0`. Pass the `next_after` of the previous response to get the next page. Not a positive ID or `0`: `400 invalid_param`. |
+| `per_page` | Default `100`, maximum `100`. |
+| `post_id` | Only attachments whose parent post (`post_parent`) is this one. `0` for the attachments attached to no post. Same rules as `GET /media`. |
+| `mime_type` | A full type (`application/pdf`) or a main type alone (`image`). |
+
+Behaviour:
+
+- Only attachments imported by On Page® (`_onpage_file_token` or `_onpage_source_url`) are checked, by ascending ID.
+- "Used" follows the rules of [Pruning replaced files](#pruning-replaced-files-file_prune): trashed posts, post content, term meta and options included. With WPML Media Translation, a file is listed once, with its per-language copies in `translations`.
+- One request stops after `per_page` results or about 20 seconds, whichever comes first. A page can therefore hold fewer than `per_page` items, or none, and still have a `next_after`.
+- `next_after` is `null` when the whole library was checked.
+
+Response `200`:
+
+```json
+{
+  "items": [
+    {
+      "attachment_id": 2887,
+      "filename": "NPT_U-Bond-309-TFC_it_202612.pdf",
+      "url": "https://example.com/wp-content/uploads/2026/12/NPT_U-Bond-309-TFC_it_202612.pdf",
+      "mime_type": "application/pdf",
+      "post_id": 1560,
+      "token": "1e32fd52feb158bc5bc3beace13b6541e5329a22",
+      "source_url": "https://storage.onpage.it/1e32fd52feb158bc5bc3beace13b6541e5329a22/NPT_U-Bond%20309%20TFC_it_202612.pdf",
+      "translations": []
+    }
+  ],
+  "next_after": 2887
+}
+```
+
+Main errors:
+
+- `400 invalid_param` for an invalid `after` or `post_id`.
+
+### DELETE `/media/unused`
+
+Deletes attachments imported by On Page® that nothing uses, with the same rules as [`GET /media/unused`](#get-mediaunused). Each attachment is checked again before it is deleted, so a list read earlier cannot delete a file that has been used since.
+
+Two ways to call it:
+
+**With a list of IDs** (the safest way for a first cleanup: read the list with the GET, review it, then delete exactly that):
+
+```bash
+curl -X DELETE \
+  "https://example.com/wp-json/onpage/v1/media/unused" \
+  -H "Authorization: Bearer <token>" \
+  -H "Content-Type: application/json" \
+  -d '[2887, 2977, 1576]'
+```
+
+Only the listed attachments are considered. A WPML copy can be listed instead of its original; the whole unit is deleted.
+
+**Without a body** (or with `[]`): walks the library like the GET and deletes up to `limit` unused attachments.
+
+Optional query, without a body:
+
+| Parameter | Description |
+| --- | --- |
+| `limit` | Default `100`, maximum `500`. Counted in files, WPML copies not included. |
+| `after` | Start after this attachment ID. Default `0`. |
+| `post_id` | Only attachments with this parent post, as in the GET. |
+| `mime_type` | As in the GET. |
+
+Repeat the call with `after` set to `next_after` until `next_after` is `null`. One request also stops after about 20 seconds.
+
+Response `200`:
+
+```json
+{
+  "deleted": [2887, 2977],
+  "skipped": [
+    { "attachment_id": 1576, "reason": "in_use" }
+  ],
+  "next_after": null
+}
+```
+
+- `deleted`: the deleted attachment IDs, WPML copies included.
+- `skipped`: only with a list. `reason` is `in_use`, `not_onpage` (not imported by On Page®, never deleted), `not_found`, or `delete_failed` (WordPress refused to delete it).
+- `next_after`: only without a list; `null` when the whole library was checked.
+
+Main errors:
+
+- `400 invalid_param` if the body is not a JSON array, holds an ID that is not a positive integer, or `after`/`post_id` is invalid.
 
 ## Taxonomies
 

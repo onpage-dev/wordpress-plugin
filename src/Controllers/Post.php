@@ -8,6 +8,7 @@ namespace OnPage\Controllers;
 
 use OnPage\Services\Acf;
 use OnPage\Services\Input;
+use OnPage\Services\MediaPrune;
 use OnPage\Services\Post as PostService;
 
 
@@ -84,13 +85,21 @@ class Post
         \wp_defer_term_counting(true);
         try {
             foreach ($body as $i => $params) {
-                $ids[] = PostService::save(Input::requireObjectElement($params, 'Post', $i), $i);
+                $params = Input::requireObjectElement($params, 'Post', $i);
+                $prune = MediaPrune::flagFromParams($params, 'Post', $i);
+                $ids[] = MediaPrune::saveElement($prune, static fn(): int => PostService::save($params, $i));
             }
+
+            $pruned = MediaPrune::flush();
         } finally {
+            MediaPrune::reset();
             \wp_defer_term_counting(false);
         }
 
-        return new \WP_REST_Response($ids, 200);
+        $response = new \WP_REST_Response($ids, 200);
+        MediaPrune::addHeader($response, $pruned);
+
+        return $response;
     }
 
     /**

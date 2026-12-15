@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `POST /posts`, `POST /woocommerce/products` and `POST /woocommerce/variant-products` accept `file_prune` on each element. With `true`, the files the save replaces (ACF `image`, `file` and `gallery` fields, also inside repeaters, groups and flexible content, the featured image, the product image and gallery) are deleted at the end of the request, when they were imported by On Page® and nothing else uses them; the deleted IDs are listed in the `X-OnPage-Pruned-Media` response header. Default `false`: nothing changes for clients that do not send it.
+- `GET /media/unused` lists the attachments imported by On Page® that nothing uses any more, by ascending ID with an `after` cursor, and `DELETE /media/unused` deletes them, either the IDs listed in the body or up to `limit` of them. With WPML Media Translation a file and its per-language copies are kept or deleted together.
+
 ## [1.3.0] - 2026-12-10
 
 ### Changed

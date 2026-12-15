@@ -8,6 +8,7 @@ namespace OnPage\Controllers\WooCommerce;
 
 use OnPage\Services\Acf;
 use OnPage\Services\Input;
+use OnPage\Services\MediaPrune;
 use OnPage\Services\WooCommerce\Product as WooCommerceProduct;
 
 
@@ -35,13 +36,21 @@ class Product
         \wp_defer_term_counting(true);
         try {
             foreach ($body as $i => $params) {
-                $ids[] = WooCommerceProduct::save(Input::requireObjectElement($params, 'WooCommerce Product', $i), $i);
+                $params = Input::requireObjectElement($params, 'WooCommerce Product', $i);
+                $prune = MediaPrune::flagFromParams($params, 'WooCommerce Product', $i);
+                $ids[] = MediaPrune::saveElement($prune, static fn(): int => WooCommerceProduct::save($params, $i));
             }
+
+            $pruned = MediaPrune::flush();
         } finally {
+            MediaPrune::reset();
             \wp_defer_term_counting(false);
         }
 
-        return new \WP_REST_Response($ids, 200);
+        $response = new \WP_REST_Response($ids, 200);
+        MediaPrune::addHeader($response, $pruned);
+
+        return $response;
     }
 
     /** REST: deletes WooCommerce products by local_key; optional `ignore` query. */

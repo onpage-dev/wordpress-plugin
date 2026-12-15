@@ -72,6 +72,7 @@ You need `php` (8.2 or later) on your host `PATH`. The tests run on the host, no
 | `FieldGroupMalformedFields.php` | offline | nothing: no site, no `.env` |
 | `AcfGalleryValues.php` | offline | nothing: no site, no `.env` |
 | `UpdaterLatestRelease.php` | offline | nothing: no site, no `.env` |
+| `MediaUsageReferences.php` | offline | nothing: no site, no `.env` |
 | `AcfSharedStructuredFields.php` | end-to-end | a site with ACF |
 | `PostThumbnail.php` | end-to-end | a site with ACF |
 | `DuplicateTitleDistinctLocalKeys.php` | end-to-end | a site with ACF and WooCommerce |
@@ -84,6 +85,7 @@ You need `php` (8.2 or later) on your host `PATH`. The tests run on the host, no
 | `TrashRestore.php` | end-to-end | a site with ACF and WooCommerce |
 | `ProductTrashRestoreMultiLang.php` | end-to-end | a site with ACF, WooCommerce and WPML, with `en` (default) and `it` active |
 | `WooCommerceCatalog.php` | end-to-end | a site with ACF, WooCommerce and WPML, with `en` and `it` active |
+| `FilePrune.php` | end-to-end | a site with ACF and WooCommerce; with WPML Media Translation it also covers the per-language copies |
 
 - **Offline tests** load one class and replace WordPress with small stubs. They run in a second.
 - **End-to-end tests** call the REST API of a real WordPress site with the plugin active. Only
