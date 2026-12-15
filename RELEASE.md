@@ -73,6 +73,28 @@ The run fails, and attaches nothing, when:
 Fix the cause, then delete the release and the tag, and cut them again. If only the upload failed,
 re-run the workflow from the **Actions** tab. It replaces an archive already attached.
 
+## Trying a branch on a site before the release
+
+A published release is offered to every site as a plugin update, so try a change on a test site
+first. `./bin/zip-release` builds the same archive as the workflow, from any branch, commit or tag:
+
+```
+./bin/zip-release                  # the current commit
+./bin/zip-release feat-file-prune  # a branch
+./bin/zip-release v1.4.0           # a tag: same file as the release, onpage-1.4.0.zip
+```
+
+- The archive goes to `dist/`. For a branch or a commit it is named
+  `onpage-<version>-<branch>-<short sha>.zip`, so it cannot be taken for a release.
+- It runs the workflow's checks (every entry under `onpage/`, `plugin.php` present, no
+  `src/Tests/`) and, for a tag, checks the tag matches `Version:` in `plugin.php`.
+- It packs committed files only. Commit first: it warns when the working tree has changes.
+- The installed plugin shows the `Version:` of `plugin.php` at that commit. When the release comes
+  out with a higher version, WordPress offers it as a normal update.
+
+Install it on the test site under **Plugins > Add New > Upload Plugin**, and choose to replace the
+installed version.
+
 ## Upgrading sites
 
 Tell the site admins about anything they must do after the upgrade, such as calling

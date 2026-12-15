@@ -1,0 +1,97 @@
+#!/bin/sh
+# Builds the plugin archive a site admin uploads under Plugins, the same way the Release archive
+# workflow does (.github/workflows/release-archive.yml), so a branch can be installed on a test
+# site before it is released.
+#
+#   ./bin/zip-release                 the current commit (HEAD)
+#   ./bin/zip-release feat-file-prune a branch, a commit or a tag
+#   ./bin/zip-release v1.4.0          a release tag: the tag must match Version: in plugin.php
+#
+# The archive lands in dist/ (git-ignored):
+#   - for a tag vX.Y.Z:  dist/onpage-X.Y.Z.zip, the same file the release gets;
+#   - otherwise:         dist/onpage-X.Y.Z-<branch or ref>-<short sha>.zip, so it cannot be taken
+#                        for a release. X.Y.Z is still the Version: of plugin.php at that commit,
+#                        and that is the version WordPress shows once it is installed.
+#
+# Every file is under onpage/: WordPress installs an uploaded plugin into the folder named in the
+# archive, and sites have it in wp-content/plugins/onpage/, so the upload replaces it instead of
+# adding a second copy. git archive packs committed files only and leaves out what .gitattributes
+# marks export-ignore (tests, local environment, contributor documents): commit first, uncommitted
+# changes are not in the archive.
+set -eu
+
+cd "$(git rev-parse --show-toplevel)"
+
+REF="${1:-HEAD}"
+
+command -v unzip >/dev/null 2>&1 || {
+    echo "unzip is not available in PATH (needed to check the archive)" >&2
+    exit 1
+}
+
+COMMIT=$(git rev-parse --verify --quiet "$REF^{commit}") || {
+    echo "'$REF' is not a branch, tag or commit of this repository" >&2
+    exit 1
+}
+SHORT=$(git rev-parse --short "$COMMIT")
+
+VERSION=$(git show "$COMMIT:plugin.php" | sed -n 's/^ \* Version:[[:space:]]*//p' | tr -d '\r')
+if [ -z "$VERSION" ]; then
+    echo "no 'Version:' header in plugin.php at $REF" >&2
+    exit 1
+fi
+
+# A release tag gets the release name, and must match the version like in the workflow.
+case "$REF" in
+    v[0-9]*)
+        if git show-ref --verify --quiet "refs/tags/$REF"; then
+            if [ "${REF#v}" != "$VERSION" ]; then
+                echo "tag $REF does not match Version: $VERSION in plugin.php" >&2
+                exit 1
+            fi
+            NAME="onpage-$VERSION"
+        fi
+        ;;
+esac
+
+if [ -z "${NAME:-}" ]; then
+    LABEL="$REF"
+    if [ "$REF" = "HEAD" ]; then
+        LABEL=$(git symbolic-ref --quiet --short HEAD 2>/dev/null || echo detached)
+    fi
+    # Keep the file name to letters, digits, dots and dashes (feat/x -> feat-x).
+    LABEL=$(printf '%s' "$LABEL" | tr -c 'A-Za-z0-9.-' '-' | sed 's/--*/-/g; s/^-//; s/-$//')
+    NAME="onpage-$VERSION-$LABEL-$SHORT"
+fi
+
+if [ "$REF" = "HEAD" ] && [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+    echo "warning: the working tree has uncommitted changes; they are NOT in the archive" >&2
+fi
+
+mkdir -p dist
+ZIP="dist/$NAME.zip"
+rm -f "$ZIP"
+git archive --format=zip --prefix=onpage/ -o "$ZIP" "$COMMIT"
+
+# Same checks as the workflow.
+ENTRIES=$(unzip -Z1 "$ZIP")
+fail() {
+    rm -f "$ZIP"
+    echo "$1" >&2
+    exit 1
+}
+if printf '%s\n' "$ENTRIES" | grep -v '^onpage/' >/dev/null; then
+    fail "every entry must start with onpage/"
+fi
+if ! printf '%s\n' "$ENTRIES" | grep -qx 'onpage/plugin.php'; then
+    fail "onpage/plugin.php is missing"
+fi
+if printf '%s\n' "$ENTRIES" | grep '^onpage/src/Tests/' >/dev/null; then
+    fail "src/Tests/ must not ship"
+fi
+
+COUNT=$(printf '%s\n' "$ENTRIES" | grep -vc '/$')
+echo "$ZIP"
+echo "  commit   $SHORT ($REF)"
+echo "  version  $VERSION (Version: in plugin.php)"
+echo "  files    $COUNT"
