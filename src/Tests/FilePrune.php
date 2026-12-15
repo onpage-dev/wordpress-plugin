@@ -25,8 +25,9 @@ require_once __DIR__ . '/Support/Keep.php';
  * when On Page® regenerates a PDF. Without `file_prune` the old files stay; with it they are
  * deleted at the end of the request, and listed in the `X-OnPage-Pruned-Media` header. A file
  * still used by another post, a file not imported by On Page® (no token) and a file of a trashed
- * post are never deleted, by `file_prune` or by `/media/unused`. A WooCommerce product image is
- * pruned like a post field.
+ * post are never deleted, by `file_prune` or by `/media/unused`. An image left out of an ACF gallery
+ * or of a WooCommerce product gallery, a file replaced through `files` and a replaced product image
+ * are pruned like a post field.
  *
  * Files are uploaded with `POST /media` and a `token`, so they count as imported by On Page®
  * without needing internet access.
@@ -174,6 +175,7 @@ class FilePrune
             ],
             'fields' => [
                 ['key' => 'prune_sheet', 'name' => 'prune_sheet', 'label' => 'Sheet', 'type' => 'file'],
+                ['key' => 'prune_gallery', 'name' => 'prune_gallery', 'label' => 'Gallery', 'type' => 'gallery'],
                 [
                     'key' => 'prune_downloads',
                     'name' => 'prune_downloads',
@@ -311,7 +313,7 @@ class FilePrune
 
     private function runSteps(): void
     {
-        foreach (['sheet1', 'sheet2', 'row1', 'row2', 'thumb1', 'thumb2', 'shared', 'trashed', 'product1', 'product2'] as $label) {
+        foreach (['sheet1', 'sheet2', 'row1', 'row2', 'thumb1', 'thumb2', 'shared', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2'] as $label) {
             $this->upload($label);
         }
         $this->upload('manual', false);
@@ -341,7 +343,7 @@ class FilePrune
         // 2. GET /media/unused lists the replaced files (and the ones not used yet), never a file
         //    in use or uploaded by hand.
         $unused = $this->listUnused();
-        $expected_unused = ['sheet1', 'row1', 'thumb1', 'trashed', 'product1', 'product2'];
+        $expected_unused = ['sheet1', 'row1', 'thumb1', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2'];
         $this->check(
             'GET /media/unused lists the replaced files and the ones not used yet',
             $this->sameIds($unused, $expected_unused),
@@ -413,7 +415,27 @@ class FilePrune
         $this->check('DELETE /media/unused deletes the unused files of the post', $this->sameIds((array) ($swept['deleted'] ?? []), ['sheet1']), json_encode($swept));
         $this->check('and keeps the ones in use', !$this->exists('sheet1') && $this->exists('thumb1') && $this->exists('shared') && $this->exists('row1'));
 
-        // 11. A flag that is not a boolean is rejected.
+        // 11. ACF gallery: the image left out of the list is deleted, the ones kept stay.
+        $this->savePost(self::KEY_MAIN, ['acf_fields' => ['prune_gallery' => [$this->files['gallery1'], $this->files['gallery2']]]], false);
+        $gallery = $this->savePost(self::KEY_MAIN, ['acf_fields' => ['prune_gallery' => [$this->files['gallery2'], $this->files['gallery3']]]], true);
+        $this->check('an image left out of an ACF gallery is deleted', $this->sameIds($gallery['pruned'], ['gallery1']), 'header ' . json_encode($gallery['pruned']));
+        $this->check('the gallery images kept stay', $this->exists('gallery2') && $this->exists('gallery3'));
+
+        // 12. `files` of POST /posts writes the same ACF fields: a replaced file is deleted.
+        $this->savePost(self::KEY_MAIN, ['files' => ['prune_sheet' => $this->files['files1']]], false);
+        $files = $this->savePost(self::KEY_MAIN, ['files' => ['prune_sheet' => $this->files['files2']]], true);
+        $this->check('a file replaced through `files` is deleted', $this->sameIds($files['pruned'], ['files1']), 'header ' . json_encode($files['pruned']));
+        $this->check('the file another post uses is still kept', $this->exists('shared'));
+
+        // 13. WooCommerce product gallery.
+        $this->requireOk('POST', '/woocommerce/products', [['local_key' => self::KEY_PRODUCT, 'name' => 'On Page Test Prune', 'gallery' => [$this->files['pgallery1'], $this->files['pgallery2']]]]);
+        $product_gallery = $this->requireOk('POST', '/woocommerce/products', [[
+            'local_key' => self::KEY_PRODUCT, 'name' => 'On Page Test Prune', 'gallery' => [$this->files['pgallery2']], 'file_prune' => true,
+        ]]);
+        $this->check('an image left out of a product gallery is deleted', $this->sameIds(self::prunedHeader($product_gallery), ['pgallery1']), 'header ' . json_encode(self::prunedHeader($product_gallery)));
+        $this->check('the product image and the gallery image kept stay', $this->exists('pgallery2') && $this->exists('product2'));
+
+        // 14. A flag that is not a boolean is rejected.
         $bad = $this->request('POST', '/posts', [['type' => self::POST_TYPE, 'local_key' => self::KEY_MAIN, 'title' => 'x', 'file_prune' => 'yes']]);
         $this->check("file_prune 'yes': 400 invalid_param", $bad['status'] === 400 && ($bad['body']['code'] ?? null) === 'invalid_param', json_encode($bad['body']));
     }
