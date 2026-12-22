@@ -1013,11 +1013,13 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   unit whose members do not all share one file, or whose file another attachment also holds: those
   are never deleted.
 - **Usage check.** `findUnused()` checks units by chunks of 100. For each table (post meta of posts
-  that are not attachments or revisions, trashed included; post content; term meta; options without
-  transients) one keyset-paginated query narrows the rows with `LIKE '%<id>%'` and
+  that are not attachments or revisions, trashed included; post content and excerpt; term
+  descriptions; comments, order notes aside; term meta; options without transients) one keyset-paginated query narrows the rows with `LIKE '%<id>%'` and
   `LIKE '%<file stem>%'`, then the text rules decide in PHP. Options are read as structured values
   only for `theme_mods_*`, `options_*` and `widget_*`: other options are blobs full of unrelated
   numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.
+  WPML's index of a post's media (`copied_media_ids`, `referenced_media_ids`) is not read: it is made
+  from the content and meta read here, and can lag behind them.
 
 The rule is cautious on purpose: a false "used" leaves a file in the library, which the next
 `/media/unused` run catches; a false "unused" would break a page. Numbers that only look like an

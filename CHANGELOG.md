@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- `file_prune` and `/media/unused` no longer delete a file that is used only in an excerpt (a WooCommerce product's short description), in a term's description or in a comment.
+- With WPML 4.9, `file_prune` and `/media/unused` no longer keep a replaced image until a later save of its post: the index of media that WPML writes on the post does not count as a use.
+
 ## [1.4.0] - 2026-12-16
 
 ### Added

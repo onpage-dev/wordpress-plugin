@@ -19,8 +19,10 @@ namespace OnPage\Services;
  *    `_thumbnail_id`), inside a structured value (serialized arrays such as ACF galleries, JSON,
  *    comma lists such as `_product_image_gallery`), or its file path (URLs, such as WooCommerce
  *    downloads);
- *  - the content of any such post: its file path, or its ID in the usual editor markup
- *    (`wp-image-N`, `"id":N`, `ids="N,M"`, `attachment_id=N`);
+ *  - a text a page shows: the content or the excerpt of any such post (a WooCommerce product's
+ *    short description is its excerpt), a term's description, a comment or a review. It counts with
+ *    its file path, or its ID in the usual editor markup (`wp-image-N`, `"id":N`, `ids="N,M"`,
+ *    `attachment_id=N`);
  *  - term meta and options (transients excluded), with the same rules as post meta.
  *
  * Only attachments imported by On Page® (`_onpage_file_token` or `_onpage_source_url`) are ever
@@ -30,8 +32,15 @@ namespace OnPage\Services;
  */
 class MediaUsage
 {
-    /** Meta keys whose numbers are never attachment IDs (users, timestamps). */
-    private const IGNORED_META_KEYS = ['_edit_lock', '_edit_last', '_wp_old_date', '_wp_trash_meta_time', '_wp_desired_post_slug'];
+    /**
+     * Meta keys that are no reference: numbers that are never attachment IDs (users, timestamps), and
+     * WPML's own index of the media in the post's content and meta, which are read here anyway. WPML
+     * refreshes that index at some saves only, so it still names a file the post stopped using.
+     */
+    private const IGNORED_META_KEYS = [
+        '_edit_lock', '_edit_last', '_wp_old_date', '_wp_trash_meta_time', '_wp_desired_post_slug',
+        'copied_media_ids', 'referenced_media_ids',
+    ];
 
     /** Post types whose meta and content are not references: the attachments themselves and old revisions. */
     private const IGNORED_POST_TYPES = ['attachment', 'revision'];
@@ -478,15 +487,22 @@ class MediaUsage
             static fn(string $value) => $mark(self::idsInValue($value), self::uploadPathsInText($value))
         );
 
-        // Post content.
-        self::scan(
-            "SELECT p.ID AS cursor_id, p.post_content AS value FROM {$wpdb->posts} p
-             WHERE p.post_type NOT IN ($ignored_types) AND p.post_status <> 'auto-draft'
-               AND (" . str_replace('{col}', 'p.post_content', $like_sql) . ')
-               AND p.ID > %d ORDER BY p.ID',
-            $like_args,
-            static fn(string $value) => $mark(self::idsInContent($value), self::uploadPathsInText($value))
-        );
+        // Texts: post content and excerpt, term descriptions, comments (not WooCommerce's order notes, which no page shows).
+        $texts = [
+            [$wpdb->posts, 'ID', 'post_content', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'"],
+            [$wpdb->posts, 'ID', 'post_excerpt', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'"],
+            [$wpdb->term_taxonomy, 'term_taxonomy_id', 'description', '1 = 1'],
+            [$wpdb->comments, 'comment_ID', 'comment_content', "comment_type <> 'order_note'"],
+        ];
+        foreach ($texts as [$table, $id, $column, $where]) {
+            self::scan(
+                "SELECT $id AS cursor_id, $column AS value FROM $table
+                 WHERE $where AND (" . str_replace('{col}', $column, $like_sql) . ")
+                   AND $id > %d ORDER BY $id",
+                $like_args,
+                static fn(string $value) => $mark(self::idsInContent($value), self::uploadPathsInText($value))
+            );
+        }
 
         // Term meta (category and brand thumbnails, ACF term fields).
         self::scan(

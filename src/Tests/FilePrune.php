@@ -25,7 +25,8 @@ require_once __DIR__ . '/Support/Keep.php';
  * when On Page® regenerates a PDF. Without `file_prune` the old files stay; with it they are
  * deleted at the end of the request, and listed in the `X-OnPage-Pruned-Media` header. A file
  * still used by another post, a file not imported by On Page® (no token) and a file of a trashed
- * post are never deleted, by `file_prune` or by `/media/unused`. An image left out of an ACF gallery
+ * post are never deleted, by `file_prune` or by `/media/unused`; nor is one that only a product's short
+ * description or a term's description shows. An image left out of an ACF gallery
  * or of a WooCommerce product gallery, a file replaced through `files` and a replaced product image
  * are pruned like a post field.
  *
@@ -50,6 +51,7 @@ class FilePrune
     private const KEY_OTHER = 'onpage-test-prune-other';
     private const KEY_TRASHED = 'onpage-test-prune-trashed';
     private const KEY_PRODUCT = 'onpage-test-prune-product';
+    private const KEY_CATEGORY = 'onpage-test-prune-category';
 
     /** A 1x1 transparent PNG. */
     private const PNG_BASE64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
@@ -313,7 +315,7 @@ class FilePrune
 
     private function runSteps(): void
     {
-        foreach (['sheet1', 'sheet2', 'row1', 'row2', 'thumb1', 'thumb2', 'shared', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2'] as $label) {
+        foreach (['sheet1', 'sheet2', 'row1', 'row2', 'thumb1', 'thumb2', 'shared', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2', 'excerpt', 'description'] as $label) {
             $this->upload($label);
         }
         $this->upload('manual', false);
@@ -343,7 +345,7 @@ class FilePrune
         // 2. GET /media/unused lists the replaced files (and the ones not used yet), never a file
         //    in use or uploaded by hand.
         $unused = $this->listUnused();
-        $expected_unused = ['sheet1', 'row1', 'thumb1', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2'];
+        $expected_unused = ['sheet1', 'row1', 'thumb1', 'trashed', 'product1', 'product2', 'gallery1', 'gallery2', 'gallery3', 'files1', 'files2', 'pgallery1', 'pgallery2', 'excerpt', 'description'];
         $this->check(
             'GET /media/unused lists the replaced files and the ones not used yet',
             $this->sameIds($unused, $expected_unused),
@@ -435,7 +437,22 @@ class FilePrune
         $this->check('an image left out of a product gallery is deleted', $this->sameIds(self::prunedHeader($product_gallery), ['pgallery1']), 'header ' . json_encode(self::prunedHeader($product_gallery)));
         $this->check('the product image and the gallery image kept stay', $this->exists('pgallery2') && $this->exists('product2'));
 
-        // 14. A flag that is not a boolean is rejected.
+        // 14. A file only a text shows: a product's short description (its excerpt), a term's description.
+        $this->requireOk('POST', '/woocommerce/products', [[
+            'local_key' => self::KEY_PRODUCT, 'name' => 'On Page Test Prune',
+            'short_description' => '<p><img class="wp-image-' . $this->files['excerpt'] . '" src="https://example.com/x.png"></p>',
+        ]]);
+        $this->requireOk('POST', '/woocommerce/categories', [[
+            'local_key' => self::KEY_CATEGORY, 'name' => 'On Page Test Prune',
+            'description' => '<a href="https://example.com/?attachment_id=' . $this->files['description'] . '">Scheda</a>',
+        ]]);
+        $unused = $this->listUnused();
+        $this->check('a file only a product short description shows is not unused', !in_array($this->files['excerpt'], $unused, true));
+        $this->check('a file only a term description shows is not unused', !in_array($this->files['description'], $unused, true));
+        $this->requireOk('POST', '/woocommerce/products', [['local_key' => self::KEY_PRODUCT, 'name' => 'On Page Test Prune', 'short_description' => '']]);
+        $this->check('and is unused once the text no longer shows it', in_array($this->files['excerpt'], $this->listUnused(), true));
+
+        // 15. A flag that is not a boolean is rejected.
         $bad = $this->request('POST', '/posts', [['type' => self::POST_TYPE, 'local_key' => self::KEY_MAIN, 'title' => 'x', 'file_prune' => 'yes']]);
         $this->check("file_prune 'yes': 400 invalid_param", $bad['status'] === 400 && ($bad['body']['code'] ?? null) === 'invalid_param', json_encode($bad['body']));
     }
@@ -453,6 +470,7 @@ class FilePrune
                 ['local_key' => self::KEY_TRASHED, 'type' => self::POST_TYPE],
             ]],
             ['/woocommerce/products', [self::KEY_PRODUCT]],
+            ['/woocommerce/categories', [self::KEY_CATEGORY]],
             ['/media', array_values($this->files)],
             ['/field-groups', [self::FIELD_GROUP_TITLE]],
             ['/post-types', [self::POST_TYPE]],
