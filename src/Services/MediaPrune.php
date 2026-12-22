@@ -399,6 +399,7 @@ class MediaPrune
                 } catch (\Throwable $error) {
                     // Another plugin's hook failed, before or after the deletion.
                     error_log("On Page® media $id: " . $error->getMessage());
+                    \clean_post_cache($id);
                     $is_deleted = \get_post($id) === null;
                 }
                 if ($is_deleted) $deleted[] = $id;

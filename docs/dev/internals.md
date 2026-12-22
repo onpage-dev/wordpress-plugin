@@ -1042,8 +1042,8 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   attachments only `_thumbnail_id` (a video's poster) is read. `shownByGalleries()` keeps the files
   attached to the posts `galleryPosts()` finds in contents, excerpts, meta, terms and options. In a
   text other pages show as a part of themselves (`isPagePart()`: a synced pattern, a template), in a
-  term and in an option the gallery shows the files of the page it ends up in, so every attached file is
-  kept. Options are
+  term and in an option the gallery shows the files of the page it ends up in, and a gallery block in a
+  loop of posts those of each post, so every attached file is kept. Options are
   read as structured values only for `theme_mods_*`, `options_*`, `widget_*` and those with an ACF
   field reference next to them (`_<name>` = `field_…`, an option page with its own `post_id`): other options are blobs full of unrelated
   numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.

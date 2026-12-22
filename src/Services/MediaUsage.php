@@ -146,10 +146,15 @@ class MediaUsage
         $value = trim($data);
         if ($value === '') return true;
 
-        // An ID, a list (`2887,2977`, `2887 2977`), or an ID with something after it (`2887|full|https://…`).
-        if (preg_match('/^[\s,;|]*+\d++(?:\s*+[,;|]\s*+[\w-]*+|\s++\d++)*+$|^\d++\s*+\|/', $value) !== 0) {
+        // An ID, a list (`2887,2977`, `2887 2977`), or an ID with something after it (`2887|full`).
+        if (preg_match('/^[\s,;|]*+\d++(?:\s*+[,;|]\s*+[\w-]*+|\s++\d++)*+$/', $value) !== 0) {
             foreach (self::wholeNumbers($value) as $id) $ids[$id] = true;
             return true;
+        }
+
+        // An ID with a text after it (`2887|full|https://…`): the text is read as well.
+        if (preg_match('/^\d++\s*+\|/', $value)) {
+            foreach (self::wholeNumbers($value) as $id) $ids[$id] = true;
         }
 
         $decoded = self::decodeStructure($value);
@@ -237,7 +242,7 @@ class MediaUsage
             $markup = self::allMatches('/(?:wp-image-|attachment[_-]id=|attachment-|"id"\s*:\s*|"mediaId"\s*:\s*)"?(\d+)/i', $text);
             foreach ($markup[1] as $id) $ids[] = (int) $id;
 
-            foreach (self::allMatches('/\bdata-[\w-]++=["\'](\d++)["\']/i', $text)[1] as $id) $ids[] = (int) $id;
+            foreach (self::allMatches('/(?<![\w-])data-[\w-]++=["\'](\d++)["\']/i', $text)[1] as $id) $ids[] = (int) $id;
 
             foreach (self::allMatches('/(?:\b|_)ids?\s*+=\s*+["\']([\d,\s]++)["\']/i', $text)[1] as $list) {
                 foreach (self::wholeNumbers($list) as $id) $ids[] = $id;
@@ -294,7 +299,8 @@ class MediaUsage
     /**
      * The posts whose attached files a text shows without naming them. A `[gallery]` or a `[playlist]`
      * that lists no files shows those of the post in its `id`, or of the post it is in; so do a
-     * `[video]` or an `[audio]` with no source, and the gallery block with dynamic content.
+     * `[video]` or an `[audio]` with no source, and the gallery block with dynamic content, which in a
+     * loop of posts shows those of each post.
      *
      * @param int $post_id The post the text is in; 0 for a text any page can show (a widget, a template).
      * @return array<int, int> Post IDs; 0 means any post.
@@ -303,20 +309,56 @@ class MediaUsage
     {
         $posts = [];
         foreach (self::readings($text) as $reading) {
-            if (str_contains($reading, 'core/attached-media')) $posts[] = $post_id;
-
-            foreach (self::allMatches('/\[(?:gallery|playlist)(?![\w-])([^\[\]]*+)/', $reading)[1] as $attributes) {
-                if (preg_match('/(?<![\w-])(?:ids|include)\s*+=\s*+["\']?\s*+\d/', $attributes)) continue;
-
-                $posts[] = preg_match('/(?<![\w-])id\s*+=\s*+["\']?\s*+(\d++)/', $attributes, $match) ? (int) $match[1] : $post_id;
+            if (str_contains($reading, 'core/attached-media')) {
+                $is_in_loop = str_contains($reading, 'post-template') || str_contains($reading, 'product-template');
+                $posts[] = $is_in_loop ? 0 : $post_id;
             }
 
-            foreach (self::allMatches('/\[(?:video|audio)(?![\w-])([^\[\]]*+)/', $reading)[1] as $attributes) {
-                if (!preg_match('/(?<![\w-])(?:src|mp4|m4v|webm|ogv|flv|mp3|ogg|flac|m4a|wav)\s*+=\s*+["\']?\s*+[^\s"\']/', $attributes)) $posts[] = $post_id;
+            [, $names, $attributes] = self::allMatches('/\[(gallery|playlist|video|audio)(?![\w-])([^\[\]]*+)/', $reading);
+            foreach ($names as $i => $name) {
+                $values = self::shortcodeAttributes($attributes[$i]);
+                if ($name === 'gallery' || $name === 'playlist') {
+                    if (preg_match('/\d/', ($values['ids'] ?? '') . ($values['include'] ?? ''))) continue;
+
+                    $posts[] = (int) ($values['id'] ?? 0) ?: $post_id;
+                } elseif (!self::namesItsSource($values)) {
+                    $posts[] = $post_id;
+                }
             }
         }
 
         return array_values(array_unique($posts));
+    }
+
+    /**
+     * The attributes of a shortcode, with their names in lower case as WordPress reads them.
+     *
+     * @return array<string, string>
+     */
+    private static function shortcodeAttributes(string $text): array
+    {
+        $attributes = [];
+        [, $names, $double, $single, $bare] = self::allMatches('/(?<![\w-])([\w-]++)\s*+=\s*+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\']++))/', $text);
+        foreach ($names as $i => $name) $attributes[strtolower($name)] = trim($double[$i] . $single[$i] . $bare[$i]);
+
+        return $attributes;
+    }
+
+    /**
+     * Whether a `[video]` or an `[audio]` plays a file of its own: `src`, or the attribute of a format
+     * with a file of that format. WordPress leaves out any other (`mp4="a.mov"`).
+     *
+     * @param array<string, string> $attributes
+     */
+    private static function namesItsSource(array $attributes): bool
+    {
+        if (($attributes['src'] ?? '') !== '') return true;
+
+        foreach (['mp4', 'm4v', 'webm', 'ogv', 'flv', 'mp3', 'ogg', 'flac', 'm4a', 'wav'] as $format) {
+            if (str_ends_with(strtolower($attributes[$format] ?? ''), ".$format")) return true;
+        }
+
+        return false;
     }
 
     /**
@@ -868,13 +910,16 @@ class MediaUsage
     /**
      * Whether other pages show the posts of a type as a part of themselves: synced patterns, templates and
      * their parts, page builder templates. A gallery there shows the files of the page it ends up in.
+     * They are the types with no page of their own that have an editor, or a name page builders give them.
+     * When in doubt a type is one of them: its galleries then keep files, they never lose one.
      */
     private static function isPagePart(string $post_type): bool
     {
         $type = \get_post_type_object($post_type);
 
         return $type !== null
-            && (\post_type_supports($post_type, 'editor') || \post_type_supports($post_type, 'elementor'))
+            && (\post_type_supports($post_type, 'editor') || \post_type_supports($post_type, 'elementor')
+                || preg_match('/template|layout|block|header|footer/', $post_type))
             && ($type->exclude_from_search || !\is_post_type_viewable($type));
     }
 

@@ -419,11 +419,16 @@ class FilePrune
         );
 
         // 10. DELETE /media/unused without a body, scoped to the files attached to the post. While another
-        //     post shows them with a [gallery] none is deleted, although nothing names them.
+        //     post shows them with a [gallery], or in a loop of posts, none is deleted, although nothing
+        //     names them.
         $this->savePost(self::KEY_MAIN, ['acf_fields' => ['prune_sheet' => $this->files['shared']]], false);
         $this->savePost(self::KEY_OTHER, ['acf_fields' => ['prune_sheet' => $this->files['shared'], 'prune_text' => "[gallery id=\"$main_id\"]"]], false);
         $shown = $this->requireOk('DELETE', '/media/unused', null, "post_id=$main_id")['body'];
         $this->check('a file attached to a post whose [gallery] another post shows is kept', ($shown['deleted'] ?? null) === [] && $this->exists('sheet1'), json_encode($shown));
+        $loop = '<!-- wp:query --><!-- wp:post-template --><!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /--><!-- /wp:post-template --><!-- /wp:query -->';
+        $this->savePost(self::KEY_OTHER, ['acf_fields' => ['prune_sheet' => $this->files['shared'], 'prune_text' => $loop]], false);
+        $shown = $this->requireOk('DELETE', '/media/unused', null, "post_id=$main_id")['body'];
+        $this->check('a file attached to a post that a loop of posts shows in a gallery is kept', ($shown['deleted'] ?? null) === [] && $this->exists('sheet1'), json_encode($shown));
         $this->savePost(self::KEY_OTHER, ['acf_fields' => ['prune_sheet' => $this->files['shared'], 'prune_text' => '']], false);
         $swept = $this->requireOk('DELETE', '/media/unused', null, "post_id=$main_id")['body'];
         $this->check('DELETE /media/unused deletes the unused files of the post', $this->sameIds((array) ($swept['deleted'] ?? []), ['sheet1']), json_encode($swept));
