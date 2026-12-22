@@ -80,8 +80,9 @@ class MediaPrune
 
     /**
      * Deletes the attachments the request's `file_prune` elements stopped using, when nothing else
-     * uses them. Call it once, after every element is saved. A file that cannot be deleted is left
-     * in place: the save itself already succeeded.
+     * uses them. Call it once, after every element is saved. The save itself already succeeded, so
+     * nothing here makes the request fail: a file that cannot be deleted is left in place, and when
+     * the check cannot be done nothing is deleted (`/media/unused` finds those files later).
      *
      * @return array<int, int> The deleted attachment IDs.
      */
@@ -92,6 +93,25 @@ class MediaPrune
 
         if ($before === []) return [];
 
+        try {
+            $unused = self::unusedSince($before);
+        } catch (\Throwable $error) {
+            error_log('On Page® file_prune: ' . $error->getMessage());
+
+            return [];
+        }
+
+        return self::deleteUnits($unused);
+    }
+
+    /**
+     * The units the posts referred to before the request, that nothing uses now.
+     *
+     * @param array<int, array<int, int>> $before See self::$before.
+     * @return array<int, array<int, int>> Units keyed by original ID.
+     */
+    private static function unusedSince(array $before): array
+    {
         $referenced_before = [];
         $referenced_after = [];
         foreach ($before as $post_id => $ids) {
@@ -104,9 +124,8 @@ class MediaPrune
         }
 
         $candidates = array_keys(array_diff_key($referenced_before, $referenced_after));
-        if ($candidates === []) return [];
 
-        return self::deleteUnits(MediaUsage::findUnused($candidates));
+        return $candidates === [] ? [] : MediaUsage::findUnused($candidates);
     }
 
     /** Forgets what the request recorded, without deleting anything (on a failed request). */
@@ -153,7 +172,13 @@ class MediaPrune
             return $check;
         }
 
-        self::$before[$post_id] = MediaUsage::onPageAttachmentsOfPost($post_id);
+        try {
+            self::$before[$post_id] = MediaUsage::onPageAttachmentsOfPost($post_id);
+        } catch (\Throwable $error) {
+            // Not known what the post refers to: nothing of it is a candidate, and the save goes on.
+            self::$before[$post_id] = [];
+            error_log('On Page® file_prune: ' . $error->getMessage());
+        }
 
         return $check;
     }

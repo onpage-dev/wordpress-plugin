@@ -58,6 +58,9 @@ class MediaUsageReferences
             self::expect('ID and size', MediaUsage::idsInValue('2887|full'), [2887]),
             self::expect('list with a trailing comma', MediaUsage::idsInValue('2887,'), [2887]),
             self::expect('ID and size in an array', MediaUsage::idsInValue(serialize(['image' => '2887|full'])), [2887]),
+            self::expect('list that starts with a comma', MediaUsage::idsInValue(',2887,2977,'), [2887, 2977]),
+            self::expect('list separated by spaces', MediaUsage::idsInValue('2887 2977'), [2887, 2977]),
+            self::expect('a measure', MediaUsage::idsInValue('2887 mm'), []),
             // A value inside a value is read like one of its own
             self::expect('JSON in a serialized array', MediaUsage::idsInValue(serialize(['data' => '{"image":2887}'])), [2887]),
             self::expect('serialized twice', MediaUsage::idsInValue(serialize(serialize(['2887']))), [2887]),
@@ -67,6 +70,53 @@ class MediaUsageReferences
             self::expect('shortcode in a text', MediaUsage::idsInValue('<p>x</p>[gallery ids="2887"]'), [2887]),
             self::expect('a value that starts with a shortcode', MediaUsage::idsInValue('[gallery ids="2887"]'), [2887]),
             self::expect('image class in a text', MediaUsage::idsInValue('<img class="wp-image-2887">'), [2887]),
+        );
+    }
+
+    /** Values that cannot be walked to the end: none of their numbers is lost, and they take no time. */
+    private static function caseValuesWithoutEnd(): array
+    {
+        $nested = 2887;
+        for ($i = 0; $i < 60; $i++) $nested = ['x' => $nested];
+
+        // Each level holds the one before twice: 2^30 items in a few hundred characters.
+        $doubled = 'a:1:{i:0;i:2887;}';
+        for ($i = 0; $i < 30; $i++) $doubled = 'a:2:{i:0;' . $doubled . 'i:1;R:' . (31 - $i) . ';}';
+
+        $started = microtime(true);
+        $errors = array_merge(
+            self::expect('an array that holds itself', array_intersect([3362], MediaUsage::idsInValue('a:3:{i:0;R:1;i:1;R:1;i:2;i:3362;}')), [3362]),
+            self::expect('an array held twice at every level', array_intersect([2887], MediaUsage::idsInValue($doubled)), [2887]),
+            self::expect('60 levels, serialized', array_intersect([2887], MediaUsage::idsInValue(serialize($nested))), [2887]),
+            self::expect('60 levels, JSON', array_intersect([2887], MediaUsage::idsInValue((string) json_encode($nested))), [2887]),
+            self::expect('a block of two million characters', MediaUsage::idsInContent('<!-- wp:x {"id":2887,"src":"' . str_repeat('ab-', 700000) . '"} -->'), [2887]),
+        );
+
+        return array_merge($errors, self::expect('all of them under 5 seconds', microtime(true) - $started < 5, true));
+    }
+
+    private static function caseRawHtml(): array
+    {
+        $html = '<a href="https://a.it/wp-content/uploads/2026/12/a.pdf">è</a>';
+
+        return array_merge(
+            self::expect('WPBakery Raw HTML', MediaUsage::rawHtml('[vc_row][vc_raw_html css="x"]' . base64_encode(rawurlencode($html)) . '[/vc_raw_html][/vc_row]'), [$html]),
+            self::expect('WPBakery Raw JS', MediaUsage::rawHtml('[vc_raw_js]' . base64_encode(rawurlencode($html)) . '[/vc_raw_js]'), [$html]),
+            self::expect('no such element', MediaUsage::rawHtml('[vc_column_text]' . base64_encode($html) . '[/vc_column_text]'), []),
+        );
+    }
+
+    private static function caseGalleryPosts(): array
+    {
+        return array_merge(
+            self::expect('[gallery]', MediaUsage::galleryPosts('<p>x</p>[gallery columns="4"]', 5), [5]),
+            self::expect('[playlist]', MediaUsage::galleryPosts('[playlist type="video"]', 5), [5]),
+            self::expect('of another post', MediaUsage::galleryPosts('[gallery size="full" id="12"]', 5), [12]),
+            self::expect('in JSON', MediaUsage::galleryPosts('{"shortcode":"[gallery id=\\"12\\"]"}', 5), [12, 5]),
+            self::expect('in a widget', MediaUsage::galleryPosts('[gallery]', 0), [0]),
+            self::expect('with its own list', MediaUsage::galleryPosts('[gallery ids="2887,2977"]', 5), []),
+            self::expect('with an empty list', MediaUsage::galleryPosts('[gallery ids=""]', 5), [5]),
+            self::expect('another shortcode', MediaUsage::galleryPosts('[gallery_slider][galleries]', 5), []),
         );
     }
 
@@ -142,7 +192,15 @@ class MediaUsageReferences
             ['accent', 'https://a.it/wp-content/uploads/2026/12/caffè.jpg', $accented, true],
             ['accent, URL-encoded', '/wp-content/uploads/2026/12/caff%C3%A8.jpg', $accented, true],
             ['accent, JSON', (string) json_encode('/uploads/2026/12/caffè.jpg'), $accented, true],
+            // Images WordPress makes of the file, under another name
+            ['a size in another format', str_replace('photo.jpg', 'photo-300x200.webp', $url), $file, true],
+            ['a size in another format, format in the name', str_replace('photo.jpg', 'photo-300x200-jpg.webp', $url), $file, true],
+            ['preview of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf-212x300.jpg', '2026/12/scheda.pdf', true],
+            ['whole preview of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf.jpg', '2026/12/scheda.pdf', true],
+            ['preview of a PDF, name already taken', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf-1-212x300.jpg', '2026/12/scheda.pdf', true],
+            ['preview of the -1 copy of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-1-pdf-212x300.jpg', '2026/12/scheda.pdf', false],
             // Other files
+            ['the same name in another format', str_replace('photo.jpg', 'photo.webp', $url), $file, false],
             ['the -1 copy', str_replace('photo.', 'photo-1.', $url), $file, false],
             ['another extension', str_replace('.jpg', '.jpgx', $url), $file, false],
             ['a longer name', str_replace('photo.', 'my-photo.', $url), 'photo.jpg', false],
@@ -184,6 +242,9 @@ class MediaUsageReferences
     {
         $cases = [
             'IDs in meta and option values' => self::caseIdsInValue(...),
+            'values that cannot be walked to the end' => self::caseValuesWithoutEnd(...),
+            'HTML encoded by WPBakery' => self::caseRawHtml(...),
+            'galleries of the attached files' => self::caseGalleryPosts(...),
             'options read as structured values' => self::caseStructuredOptions(...),
             'IDs in post content' => self::caseIdsInContent(...),
             'upload paths in text' => self::caseUploadPaths(...),

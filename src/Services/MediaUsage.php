@@ -26,8 +26,11 @@ namespace OnPage\Services;
  *    `_product_image_gallery`), a whole number in a block's attributes or in a shortcode (ACF blocks,
  *    `[gallery ids]`, page builders), or the usual editor markup (`wp-image-N`, `attachment_id=N`).
  *
- * The poster of a video or audio attachment is used, and so are the images attached to a post with a
- * `[gallery]` or a `[playlist]`, which shows them without naming them.
+ * The poster of a video or audio attachment is used, and so are the files attached to a post that a
+ * `[gallery]` or a `[playlist]` shows without naming them (see shownByGalleries()).
+ *
+ * What cannot be read counts as a use: a text beyond the limits of PCRE, a structure too deep or too
+ * large to walk. A query that fails is an error, and nothing is deleted.
  *
  * Only attachments imported by On Page® (`_onpage_file_token` or `_onpage_source_url`) are ever
  * candidates, together with their WPML media translations (see resolveUnits()): the original and
@@ -52,11 +55,25 @@ class MediaUsage
     /** What WordPress adds to the name of an image: a size, `scaled`, `rotated`, the time of an edit. */
     private const SIZE_SUFFIX = '(?:-(?:\d+x\d+|scaled|rotated|e\d{10,}))';
 
+    /**
+     * The images WordPress makes of a file under another name: the preview of a PDF (`a.pdf` →
+     * `a-pdf-212x300.jpg`) and the sizes saved in another format (`a.jpg` → `a-300x200.webp`,
+     * `a-300x200-jpg.webp`).
+     */
+    private const GENERATED_IMAGE = '(?:' . self::SIZE_SUFFIX . '|-(?:pdf(?:-\d{1,2}(?=[.-]))?+|jpe?g|png|heic))++\.(?:jpe?g|png|webp|avif|gif)';
+
+    /** The WPBakery elements that keep their HTML encoded, out of reach of a search in the text. */
+    private const RAW_HTML_SHORTCODE = '[vc_raw_';
+
+    /** How deep, and through how many items, a structured value is walked (see idsInValue()). */
+    private const MAX_DEPTH = 32;
+    private const MAX_ITEMS = 100000;
+
     /** Candidates checked per query: each one adds two LIKE conditions. */
     private const CHUNK_SIZE = 100;
 
     /** Rows read per query when scanning a table, to keep memory flat on large sites. */
-    private const ROW_BATCH_SIZE = 2000;
+    private const ROW_BATCH_SIZE = 100;
 
     // ----------------------------------------------------------------------------------------
     // Text helpers (no database: covered by the offline test MediaUsageReferences.php)
@@ -71,12 +88,20 @@ class MediaUsage
      * so JSON or a text inside a serialized array counts too. Any other text refers to the IDs in its
      * markup (see idsInContent()): a number inside a sentence is not a reference.
      *
+     * A structure too deep or too large to walk, as serialized data that refers to itself can be,
+     * gives every whole number written in it.
+     *
      * @return array<int, int>
      */
     public static function idsInValue(string $value): array
     {
         $ids = [];
-        self::collectIds($value, $ids);
+        $items_left = self::MAX_ITEMS;
+        if (!self::collectIds($value, $ids, $items_left)) {
+            foreach (self::readings($value) as $text) {
+                foreach (self::wholeNumbers(str_replace(['\\n', '\\r', '\\t'], ' ', $text)) as $id) $ids[] = $id;
+            }
+        }
 
         return array_values(array_unique($ids));
     }
@@ -85,10 +110,11 @@ class MediaUsage
      * Adds the IDs of a value, or of the values of a decoded structure (not its keys).
      *
      * @param array<int, int> $ids
+     * @return bool False when it stopped before the end, at MAX_DEPTH or after MAX_ITEMS.
      */
-    private static function collectIds(mixed $data, array &$ids, int $depth = 0): void
+    private static function collectIds(mixed $data, array &$ids, int &$items_left, int $depth = 0): bool
     {
-        if ($depth > 32) return;
+        if ($depth > self::MAX_DEPTH || --$items_left < 0) return false;
 
         if (is_object($data)) {
             // Incomplete classes (unserialize with allowed_classes false) read like arrays.
@@ -96,33 +122,34 @@ class MediaUsage
         }
 
         if (is_array($data)) {
-            foreach ($data as $item) self::collectIds($item, $ids, $depth + 1);
-            return;
+            foreach ($data as $item) {
+                if (!self::collectIds($item, $ids, $items_left, $depth + 1)) return false;
+            }
+            return true;
         }
 
         if (is_int($data)) {
             if ($data > 0) $ids[] = $data;
-            return;
+            return true;
         }
 
-        if (!is_string($data)) return;
+        if (!is_string($data)) return true;
 
         $value = trim($data);
-        if ($value === '') return;
+        if ($value === '') return true;
 
-        // An ID, a list (`2887,2977`), or an ID with something after it (`2887|full`).
-        if (preg_match('/^\d+(?:\s*+[,;|]\s*+[\w-]*+)*+$/', $value)) {
+        // An ID, a list (`2887,2977`, `2887 2977`), or an ID with something after it (`2887|full`).
+        if (preg_match('/^[\s,;|]*+\d++(?:\s*+[,;|]\s*+[\w-]*+|\s++\d++)*+$/', $value) !== 0) {
             foreach (self::wholeNumbers($value) as $id) $ids[] = $id;
-            return;
+            return true;
         }
 
         $decoded = self::decodeStructure($value);
-        if ($decoded !== null) {
-            self::collectIds($decoded, $ids, $depth + 1);
-            return;
-        }
+        if ($decoded !== null) return self::collectIds($decoded, $ids, $items_left, $depth + 1);
 
         foreach (self::idsInContent($value) as $id) $ids[] = $id;
+
+        return true;
     }
 
     /** The data of a serialized or JSON value, or null when the value is a text. */
@@ -151,15 +178,16 @@ class MediaUsage
      */
     private static function wholeNumbers(string $text): array
     {
-        return array_map('intval', self::allMatches('/(?<![\w.])\d+(?!\w|\.\d)/', $text)[0]);
+        return array_map('intval', self::allMatches('/(?<![\w.])\d++(?!\w|\.\d)/', $text)[0]);
     }
 
     /**
      * Whether an option is read as a structured value (see idsInValue()): theme settings
      * (`theme_mods_*`, custom logo and header images), ACF option pages (`options_*`) and widgets
-     * (`widget_*`, image and media widgets). Other options are often large blobs full of numbers
-     * that are not attachments (cron, rewrite rules, plugin settings): only a whole-number value
-     * and file URLs count for them.
+     * (`widget_*`, image and media widgets). An ACF option page that saves under a name of its own is
+     * known by the field reference next to it (see findUsedInChunk()). Other options are often large
+     * blobs full of numbers that are not attachments (cron, rewrite rules, plugin settings): only a
+     * whole-number value and file URLs count for them.
      */
     public static function isStructuredMediaOption(string $option_name): bool
     {
@@ -177,7 +205,7 @@ class MediaUsage
     {
         $ids = [];
 
-        foreach (self::allMatches('/<!--\s*wp:.*?-->|\[[a-z][^\[\]]*+\]/is', $content)[0] as $tag) {
+        foreach (array_merge(self::blockTags($content), self::allMatches('/\[[a-z][^\[\]]*+\]/i', $content)[0]) as $tag) {
             // Only as a page reads it: `%222887%22` is 2887 in quotes, not 222887.
             $readings = self::readings($tag);
             foreach (self::wholeNumbers(end($readings)) as $id) $ids[] = $id;
@@ -187,7 +215,7 @@ class MediaUsage
             $markup = self::allMatches('/(?:wp-image-|attachment[_-]id=|attachment-|"id"\s*:\s*|"mediaId"\s*:\s*)"?(\d+)/i', $text);
             foreach ($markup[1] as $id) $ids[] = (int) $id;
 
-            foreach (self::allMatches('/(?:\b|_)ids?\s*=\s*["\']([\d,\s]+)["\']/i', $text)[1] as $list) {
+            foreach (self::allMatches('/(?:\b|_)ids?\s*+=\s*+["\']([\d,\s]++)["\']/i', $text)[1] as $list) {
                 foreach (self::wholeNumbers($list) as $id) $ids[] = $id;
             }
         }
@@ -196,14 +224,72 @@ class MediaUsage
     }
 
     /**
+     * The opening comments of the blocks of a text (`<!-- wp:… -->`), attributes included. Found
+     * without a regular expression, which gives up on a block of a million characters.
+     *
+     * @return array<int, string>
+     */
+    private static function blockTags(string $content): array
+    {
+        $tags = [];
+        $start = 0;
+        while (($start = strpos($content, '<!--', $start)) !== false) {
+            $name = $start + 4 + strspn($content, " \t\r\n", $start + 4);
+            $end = substr_compare($content, 'wp:', $name, 3, true) === 0 ? strpos($content, '-->', $name) : false;
+            if ($end !== false) $tags[] = substr($content, $start, $end - $start);
+
+            $start = $end === false ? $start + 4 : $end;
+        }
+
+        return $tags;
+    }
+
+    /**
+     * The HTML of WPBakery's "Raw HTML" and "Raw JS", which the content holds URL-encoded and then in
+     * base64.
+     *
+     * @return array<int, string>
+     */
+    public static function rawHtml(string $content): array
+    {
+        if (!str_contains($content, self::RAW_HTML_SHORTCODE)) return [];
+
+        return array_map(
+            static fn(string $encoded): string => rawurldecode((string) base64_decode($encoded)),
+            self::allMatches('/\[vc_raw_(?:html|js)\b[^\[\]]*+\]([A-Za-z0-9+\/=\s]++)/', $content)[1]
+        );
+    }
+
+    /**
+     * The posts whose attached files a text shows without naming them: a `[gallery]` or a `[playlist]`
+     * that lists no files shows those of the post in its `id`, or of the post it is in.
+     *
+     * @param int $post_id The post the text is in; 0 for a text that any page can show (a widget).
+     * @return array<int, int> Post IDs; 0 means any post.
+     */
+    public static function galleryPosts(string $text, int $post_id): array
+    {
+        $posts = [];
+        foreach (self::readings($text) as $reading) {
+            foreach (self::allMatches('/\[(?:gallery|playlist)\b([^\[\]]*+)/', $reading)[1] as $attributes) {
+                if (preg_match('/(?<![\w-])(?:ids|include)\s*+=\s*+["\']?\s*+\d/', $attributes)) continue;
+
+                $posts[] = preg_match('/(?<![\w-])id\s*+=\s*+["\']?\s*+(\d++)/', $attributes, $match) ? (int) $match[1] : $post_id;
+            }
+        }
+
+        return array_values(array_unique($posts));
+    }
+
+    /**
      * `preg_match_all()` that never takes a failure (a text beyond the limits of PCRE) for "no match":
      * that would make a used file look unused.
+     *
+     * @throws \RangeException On a text that cannot be read: the caller takes it for a use.
      */
     private static function allMatches(string $pattern, string $text): array
     {
-        if (preg_match_all($pattern, $text, $matches) === false) {
-            throw onpage_http_exception('Media :: Failed to check where media are used: ' . preg_last_error_msg(), 500, 'request_failed');
-        }
+        if (preg_match_all($pattern, $text, $matches) === false) throw new \RangeException(preg_last_error_msg());
 
         return $matches;
     }
@@ -225,7 +311,7 @@ class MediaUsage
                     '/(?:\\\\u[0-9a-f]{4})++/i',
                     static fn(array $match): string => (string) (json_decode('"' . $match[0] . '"') ?? $match[0]),
                     $plain
-                ) ?? $plain;
+                ) ?? throw new \RangeException(preg_last_error_msg());
                 $plain = str_replace(['\\/', '\\"', "\\'", '\\\\'], ['/', '"', "'", '\\'], $plain);
             }
             if (str_contains($plain, '&')) $plain = html_entity_decode($plain, ENT_QUOTES | ENT_HTML5, 'UTF-8');
@@ -238,7 +324,7 @@ class MediaUsage
     }
 
     /**
-     * Whether a text names a file, at any image size.
+     * Whether a text names a file, at any image size, or an image WordPress made of it.
      *
      * The file is looked for in the text, instead of reading the URLs out of it, so what comes before
      * and after does not matter: a quote, a full stop, a bracket, a list, `.webp` added at the end.
@@ -256,19 +342,27 @@ class MediaUsage
     {
         if ($file === '') return false;
 
-        $dot = strrpos(basename($file), '.');
-        $extension = $dot === false ? '' : substr(basename($file), $dot);
-        $stem = substr($file, 0, strlen($file) - strlen($extension));
+        [$stem, $extension] = self::splitExtension($file);
 
         foreach ($readings as $reading) {
             if (!str_contains($reading, $stem)) continue;
 
-            $pattern = '#(?<![\w.-])' . preg_quote($stem, '#') . self::SIZE_SUFFIX . '*+' . preg_quote($extension, '#') . '(?![A-Za-z0-9])#';
+            $pattern = '#(?<![\w.-])' . preg_quote($stem, '#')
+                . '(?:' . self::SIZE_SUFFIX . '*+' . preg_quote($extension, '#') . '|' . self::GENERATED_IMAGE . ')(?![A-Za-z0-9])#';
             // `false`, a text the regular expression cannot go through, counts as a use.
             if (preg_match($pattern, $reading) !== 0) return true;
         }
 
         return false;
+    }
+
+    /** @return array{0: string, 1: string} The path without its extension, and the extension with its dot. */
+    private static function splitExtension(string $path): array
+    {
+        $dot = strrpos(basename($path), '.');
+        $extension = $dot === false ? '' : substr(basename($path), $dot);
+
+        return [substr($path, 0, strlen($path) - strlen($extension)), $extension];
     }
 
     /**
@@ -331,15 +425,15 @@ class MediaUsage
         $found = [];
         foreach (array_chunk($ids, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '%d'));
-            $rows = $wpdb->get_col($wpdb->prepare(
+            $rows = self::rows($wpdb->get_col($wpdb->prepare(
                 "SELECT DISTINCT p.ID FROM {$wpdb->posts} p
                  JOIN {$wpdb->postmeta} m ON m.post_id = p.ID AND m.meta_key IN (%s, %s)
                  WHERE p.post_type = 'attachment' AND p.ID IN ($placeholders)",
                 RemoteMedia::TOKEN_META,
                 RemoteMedia::SOURCE_URL_META,
                 ...$chunk
-            ));
-            foreach ((array) $rows as $id) $found[] = (int) $id;
+            )));
+            foreach ($rows as $id) $found[] = (int) $id;
         }
 
         sort($found);
@@ -377,7 +471,7 @@ class MediaUsage
         $copies = array_values(array_diff($ids, $originals));
         foreach (array_chunk($copies, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '%d'));
-            $rows = $wpdb->get_col($wpdb->prepare(
+            $rows = self::rows($wpdb->get_col($wpdb->prepare(
                 "SELECT DISTINCT o.element_id FROM {$table} c
                  JOIN {$table} o ON o.trid = c.trid AND o.element_type = 'post_attachment'
                  JOIN {$wpdb->postmeta} m ON m.post_id = o.element_id AND m.meta_key IN (%s, %s)
@@ -385,20 +479,20 @@ class MediaUsage
                 RemoteMedia::TOKEN_META,
                 RemoteMedia::SOURCE_URL_META,
                 ...$chunk
-            ));
-            foreach ((array) $rows as $id) $units[(int) $id] ??= [(int) $id];
+            )));
+            foreach ($rows as $id) $units[(int) $id] ??= [(int) $id];
         }
 
         // Every member of each original's translation group.
         foreach (array_chunk(array_keys($units), 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '%d'));
-            $rows = $wpdb->get_results($wpdb->prepare(
+            $rows = self::rows($wpdb->get_results($wpdb->prepare(
                 "SELECT o.element_id AS original, t.element_id AS member FROM {$table} o
                  JOIN {$table} t ON t.trid = o.trid AND t.element_type = 'post_attachment'
                  WHERE o.element_type = 'post_attachment' AND o.element_id IN ($placeholders)",
                 ...$chunk
-            ), ARRAY_A);
-            foreach ((array) $rows as $row) {
+            ), ARRAY_A));
+            foreach ($rows as $row) {
                 $original = (int) $row['original'];
                 $member = (int) $row['member'];
                 if (!in_array($member, $units[$original], true)) $units[$original][] = $member;
@@ -428,7 +522,11 @@ class MediaUsage
             foreach ((array) $values as $value) {
                 if (!is_string($value)) continue;
 
-                foreach (self::idsInValue($value) as $id) $ids[] = $id;
+                try {
+                    foreach (self::idsInValue($value) as $id) $ids[] = $id;
+                } catch (\RangeException) {
+                    // Not read here: findUnused() reads it again, and takes it for a use.
+                }
                 foreach (self::uploadPathsInText($value) as $path) $paths[] = $path;
             }
         }
@@ -459,13 +557,13 @@ class MediaUsage
                 $args[] = '%' . $wpdb->esc_like(self::likeNeedle($path)) . '%';
             }
 
-            $rows = $wpdb->get_results($wpdb->prepare(
+            $rows = self::rows($wpdb->get_results($wpdb->prepare(
                 "SELECT post_id, meta_value FROM {$wpdb->postmeta}
                  WHERE meta_key = '_wp_attached_file' AND (" . implode(' OR ', $conditions) . ')',
                 ...$args
-            ), ARRAY_A);
+            ), ARRAY_A));
 
-            foreach ((array) $rows as $row) {
+            foreach ($rows as $row) {
                 $attached = self::normalizeUploadPath((string) $row['meta_value']);
                 foreach ($chunk as $path) {
                     if (self::pathMatches($path, $attached)) {
@@ -491,6 +589,7 @@ class MediaUsage
     public static function findUnused(array $candidate_ids): array
     {
         $units = self::loadUnitFiles(self::resolveUnits($candidate_ids));
+        $units = array_diff_key($units, self::shownByGalleries($units));
 
         $unused = [];
         foreach (array_chunk($units, self::CHUNK_SIZE, true) as $chunk) {
@@ -522,12 +621,12 @@ class MediaUsage
         $files = [];
         foreach (array_chunk($member_ids, 500) as $chunk) {
             $placeholders = implode(',', array_fill(0, count($chunk), '%d'));
-            $rows = $wpdb->get_results($wpdb->prepare(
+            $rows = self::rows($wpdb->get_results($wpdb->prepare(
                 "SELECT post_id, meta_value FROM {$wpdb->postmeta}
                  WHERE meta_key = '_wp_attached_file' AND post_id IN ($placeholders)",
                 ...$chunk
-            ), ARRAY_A);
-            foreach ((array) $rows as $row) $files[(int) $row['post_id']] = (string) $row['meta_value'];
+            ), ARRAY_A));
+            foreach ($rows as $row) $files[(int) $row['post_id']] = (string) $row['meta_value'];
         }
 
         $result = [];
@@ -539,11 +638,11 @@ class MediaUsage
             }
 
             if ($file !== '') {
-                $holders = $wpdb->get_col($wpdb->prepare(
+                $holders = self::rows($wpdb->get_col($wpdb->prepare(
                     "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_wp_attached_file' AND meta_value = %s",
                     $file
-                ));
-                foreach ((array) $holders as $holder) {
+                )));
+                foreach ($holders as $holder) {
                     if (!in_array((int) $holder, $members, true)) continue 2;
                 }
             }
@@ -574,48 +673,64 @@ class MediaUsage
 
         [$like_sql, $like_args] = self::likeConditions($chunk);
 
-        $used = self::shownByParent($owner);
-        $mark = static function (string $value, bool $reads_ids = true) use ($chunk, $owner, &$used): void {
-            foreach ($reads_ids ? self::idsInValue($value) : [] as $id) {
-                if (isset($owner[$id])) $used[$owner[$id]] = true;
-            }
+        $used = [];
+        /** @param null|callable(string): array<int, int> $ids_in How the IDs are read; null: files only. */
+        $mark = static function (string $value, ?callable $ids_in) use ($chunk, $owner, &$used): void {
+            try {
+                foreach ([$value, ...self::rawHtml($value)] as $text) {
+                    foreach ($ids_in === null ? [] : $ids_in($text) as $id) {
+                        if (isset($owner[$id])) $used[$owner[$id]] = true;
+                    }
 
-            $readings = self::readings($value);
-            foreach ($chunk as $original => $unit) {
-                if (!isset($used[$original]) && self::anyNamesFile($readings, $unit['file'])) $used[$original] = true;
+                    $readings = self::readings($text);
+                    foreach ($chunk as $original => $unit) {
+                        if (!isset($used[$original]) && self::anyNamesFile($readings, $unit['file'])) $used[$original] = true;
+                    }
+                }
+            } catch (\RangeException) {
+                // A text that cannot be read: whatever the query found in it is a use.
+                foreach ($chunk as $original => $unit) {
+                    foreach (self::needles($unit) as $needle) {
+                        if (str_contains($value, $needle)) $used[$original] = true;
+                    }
+                }
             }
         };
-        $mark_row = static fn(string $value) => $mark($value);
+        $mark_value = static fn(string $value) => $mark($value, self::idsInValue(...));
 
         $ignored_types = implode(',', array_map(static fn(string $type): string => "'" . \esc_sql($type) . "'", self::IGNORED_POST_TYPES));
         $ignored_keys = implode(',', array_map(static fn(string $key): string => "'" . \esc_sql($key) . "'", self::IGNORED_META_KEYS));
 
-        // Post meta, trashed posts included. Of an attachment, only its poster (`_thumbnail_id`).
+        // Post meta, trashed posts included. Of an attachment, only its poster (`_thumbnail_id`). The join
+        // order is fixed: starting from the posts, MySQL reads and sorts every meta again for each batch.
         self::scan(
             "SELECT m.meta_id AS cursor_id, m.meta_value AS value FROM {$wpdb->postmeta} m
-             JOIN {$wpdb->posts} p ON p.ID = m.post_id
+             STRAIGHT_JOIN {$wpdb->posts} p ON p.ID = m.post_id
              WHERE (p.post_type NOT IN ($ignored_types) OR (p.post_type = 'attachment' AND m.meta_key = '_thumbnail_id'))
                AND m.meta_key NOT IN ($ignored_keys)
                AND (" . str_replace('{col}', 'm.meta_value', $like_sql) . ')
                AND m.meta_id > %d ORDER BY m.meta_id',
             $like_args,
-            $mark_row
+            $mark_value
         );
 
-        // Texts: post content and excerpt, term descriptions, comments (not WooCommerce's order notes, which no page shows).
+        // Texts: post content and excerpt, term descriptions, comments. Anyone can write a comment, so it is
+        // read as the text it is, never as a structure. WooCommerce's order notes are left out: a shop has
+        // many, and only the customer of the order sees the ones written to them.
+        $mark_comment = static fn(string $value) => $mark($value, self::idsInContent(...));
         $texts = [
-            [$wpdb->posts, 'ID', 'post_content', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'"],
-            [$wpdb->posts, 'ID', 'post_excerpt', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'"],
-            [$wpdb->term_taxonomy, 'term_taxonomy_id', 'description', '1 = 1'],
-            [$wpdb->comments, 'comment_ID', 'comment_content', "comment_type <> 'order_note'"],
+            [$wpdb->posts, 'ID', 'post_content', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'", $mark_value],
+            [$wpdb->posts, 'ID', 'post_excerpt', "post_type NOT IN ($ignored_types) AND post_status <> 'auto-draft'", $mark_value],
+            [$wpdb->term_taxonomy, 'term_taxonomy_id', 'description', '1 = 1', $mark_value],
+            [$wpdb->comments, 'comment_ID', 'comment_content', "comment_type <> 'order_note'", $mark_comment],
         ];
-        foreach ($texts as [$table, $id, $column, $where]) {
+        foreach ($texts as [$table, $id, $column, $where, $on_value]) {
             self::scan(
                 "SELECT $id AS cursor_id, $column AS value FROM $table
                  WHERE $where AND (" . str_replace('{col}', $column, $like_sql) . ")
                    AND $id > %d ORDER BY $id",
                 $like_args,
-                $mark_row
+                $on_value
             );
         }
 
@@ -625,18 +740,24 @@ class MediaUsage
              WHERE (" . str_replace('{col}', 'meta_value', $like_sql) . ')
                AND meta_id > %d ORDER BY meta_id',
             $like_args,
-            $mark_row
+            $mark_value
         );
 
-        // Options (site icon, theme settings, ACF option pages, widgets), transients excluded.
+        // Options (site icon, theme settings, ACF option pages, widgets), transients excluded. Next to each
+        // field of an option page ACF saves `_<name>` with the key of the field, whatever the page calls them.
         self::scan(
-            "SELECT option_id AS cursor_id, option_value AS value, option_name AS name FROM {$wpdb->options}
+            "SELECT option_id AS cursor_id, option_value AS value, option_name AS name,
+                    (SELECT f.option_value FROM {$wpdb->options} f WHERE f.option_name = CONCAT('_', o.option_name)) AS field
+             FROM {$wpdb->options} o
              WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s
                AND (" . str_replace('{col}', 'option_value', $like_sql) . ')
                AND option_id > %d ORDER BY option_id',
             array_merge([$wpdb->esc_like('_transient_') . '%', $wpdb->esc_like('_site_transient_') . '%'], $like_args),
             static function (string $value, array $row) use ($mark): void {
-                $mark($value, self::isStructuredMediaOption((string) ($row['name'] ?? '')) || ctype_digit(trim($value)));
+                $structured = self::isStructuredMediaOption((string) $row['name'])
+                    || str_starts_with((string) $row['field'], 'field_')
+                    || ctype_digit(trim($value));
+                $mark($value, $structured ? self::idsInValue(...) : null);
             }
         );
 
@@ -644,32 +765,57 @@ class MediaUsage
     }
 
     /**
-     * The units with an attachment that its post shows without naming it: `[gallery]` and `[playlist]`
-     * with no IDs show whatever is attached to the post they are in.
+     * The units with an attachment that a `[gallery]` or a `[playlist]` shows without naming it (see
+     * galleryPosts()), wherever the shortcode is: a content, an excerpt, a text field, a widget.
      *
-     * @param array<int, int> $owner Map member ID => original ID.
+     * @param array<int, array{members: array<int, int>, file: string}> $units Keyed by original ID.
      * @return array<int, true> Original IDs.
      */
-    private static function shownByParent(array $owner): array
+    private static function shownByGalleries(array $units): array
     {
         global $wpdb;
 
-        $placeholders = implode(',', array_fill(0, count($owner), '%d'));
-        $rows = $wpdb->get_col($wpdb->prepare(
-            "SELECT a.ID FROM {$wpdb->posts} a
-             JOIN {$wpdb->posts} p ON p.ID = a.post_parent
-             WHERE a.ID IN ($placeholders) AND (p.post_content LIKE %s OR p.post_content LIKE %s)",
-            ...array_merge(array_keys($owner), ['%[gallery%', '%[playlist%'])
-        ));
+        $attached = [];
+        foreach (array_chunk($units, 500, true) as $chunk) {
+            $owner = [];
+            foreach ($chunk as $original => $unit) {
+                foreach ($unit['members'] as $member) $owner[$member] = $original;
+            }
 
-        if ($wpdb->last_error !== '') {
-            throw onpage_http_exception('Media :: Failed to check where media are used', 500, 'request_failed');
+            $placeholders = implode(',', array_fill(0, count($owner), '%d'));
+            $rows = self::rows($wpdb->get_results($wpdb->prepare(
+                "SELECT ID, post_parent FROM {$wpdb->posts} WHERE post_parent > 0 AND ID IN ($placeholders)",
+                ...array_keys($owner)
+            ), ARRAY_A));
+            foreach ($rows as $row) $attached[(int) $row['post_parent']][$owner[(int) $row['ID']]] = true;
+        }
+        if ($attached === []) return [];
+
+        $shown = [];
+        $on_value = static function (string $value, array $row) use (&$shown): void {
+            try {
+                foreach (self::galleryPosts($value, (int) $row['post_id']) as $post_id) $shown[$post_id] = true;
+            } catch (\RangeException) {
+                $shown[0] = true;
+            }
+        };
+        $like = '({col} LIKE CAST(%s AS BINARY) OR {col} LIKE CAST(%s AS BINARY))';
+        $sources = [
+            [$wpdb->posts, 'ID', 'ID', 'post_content', "post_type <> 'revision'"],
+            [$wpdb->posts, 'ID', 'ID', 'post_excerpt', "post_type <> 'revision'"],
+            [$wpdb->postmeta, 'meta_id', 'post_id', 'meta_value', '1 = 1'],
+            [$wpdb->options, 'option_id', '0', 'option_value', "LEFT(option_name, 11) <> '_transient_' AND LEFT(option_name, 16) <> '_site_transient_'"],
+        ];
+        foreach ($sources as [$table, $id, $post_id, $column, $where]) {
+            self::scan(
+                "SELECT $id AS cursor_id, $post_id AS post_id, $column AS value FROM $table
+                 WHERE $where AND " . str_replace('{col}', $column, $like) . " AND $id > %d ORDER BY $id",
+                ['%[gallery%', '%[playlist%'],
+                $on_value
+            );
         }
 
-        $used = [];
-        foreach ($rows as $id) $used[$owner[(int) $id]] = true;
-
-        return $used;
+        return array_replace([], ...array_values(isset($shown[0]) ? $attached : array_intersect_key($attached, $shown)));
     }
 
     /** @return array<int, int> */
@@ -692,35 +838,63 @@ class MediaUsage
     {
         global $wpdb;
 
-        $conditions = [];
-        $args = [];
-        foreach ($chunk as $unit) {
-            foreach ($unit['members'] as $member) {
-                $conditions[] = '{col} LIKE CAST(%s AS BINARY)';
-                $args[] = '%' . $wpdb->esc_like((string) $member) . '%';
-            }
+        // A text with encoded HTML is always read: the search does not see inside it.
+        $needles = [self::RAW_HTML_SHORTCODE];
+        foreach ($chunk as $unit) $needles = array_merge($needles, self::needles($unit));
 
-            if ($unit['file'] !== '') {
-                $conditions[] = '{col} LIKE CAST(%s AS BINARY)';
-                $args[] = '%' . $wpdb->esc_like(self::likeNeedle($unit['file'])) . '%';
-            }
-        }
+        return [
+            implode(' OR ', array_fill(0, count($needles), '{col} LIKE CAST(%s AS BINARY)')),
+            array_map(static fn(string $needle): string => '%' . $wpdb->esc_like($needle) . '%', $needles),
+        ];
+    }
 
-        return [implode(' OR ', $conditions), $args];
+    /**
+     * What a text that refers to a unit holds, however it is written: a member ID, or a part of the
+     * name of its file.
+     *
+     * @param array{members: array<int, int>, file: string} $unit
+     * @return array<int, string>
+     */
+    private static function needles(array $unit): array
+    {
+        $needles = array_map('strval', $unit['members']);
+        if ($unit['file'] !== '') $needles[] = self::likeNeedle($unit['file']);
+
+        return $needles;
     }
 
     /**
      * The longest part of a file name that every spelling of its URL holds: letters, digits, `-` and
      * `_`, that JSON and URL encoding leave as they are. An accent or a double hyphen splits the name.
+     * The extension is left out, since an image WordPress makes of the file can have another; a name
+     * with no such part (`照片.jpg`) is looked for by its folder.
      */
     private static function likeNeedle(string $path): string
     {
-        $needle = '';
-        foreach (preg_split('/[^A-Za-z0-9_-]+|--+/', basename($path)) as $part) {
-            if (strlen($part) > strlen($needle)) $needle = $part;
+        [$stem] = self::splitExtension($path);
+        foreach ([basename($stem), dirname($stem), $path] as $name) {
+            $needle = '';
+            foreach (preg_split('/[^A-Za-z0-9_-]+|--+/', $name) as $part) {
+                if (strlen($part) > strlen($needle)) $needle = $part;
+            }
+            if ($needle !== '') return $needle;
         }
 
-        return $needle;
+        return '';
+    }
+
+    /**
+     * The rows a query returned. A failed query returns none, which would read as "nothing uses it".
+     */
+    private static function rows(mixed $rows): array
+    {
+        global $wpdb;
+
+        if (!is_array($rows) || $wpdb->last_error !== '') {
+            throw onpage_http_exception('Media :: Failed to check where media are used', 500, 'request_failed');
+        }
+
+        return $rows;
     }
 
     /**
@@ -734,11 +908,7 @@ class MediaUsage
 
         $cursor = 0;
         while (true) {
-            $rows = $wpdb->get_results($wpdb->prepare($sql . ' LIMIT ' . self::ROW_BATCH_SIZE, ...array_merge($args, [$cursor])), ARRAY_A);
-
-            if (!is_array($rows) || $wpdb->last_error !== '') {
-                throw onpage_http_exception('Media :: Failed to check where media are used', 500, 'request_failed');
-            }
+            $rows = self::rows($wpdb->get_results($wpdb->prepare($sql . ' LIMIT ' . self::ROW_BATCH_SIZE, ...array_merge($args, [$cursor])), ARRAY_A));
 
             foreach ($rows as $row) {
                 $on_value((string) $row['value'], $row);

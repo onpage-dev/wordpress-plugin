@@ -418,8 +418,13 @@ class FilePrune
             json_encode($deleted)
         );
 
-        // 10. DELETE /media/unused without a body, scoped to the files attached to the post.
+        // 10. DELETE /media/unused without a body, scoped to the files attached to the post. While another
+        //     post shows them with a [gallery] none is deleted, although nothing names them.
         $this->savePost(self::KEY_MAIN, ['acf_fields' => ['prune_sheet' => $this->files['shared']]], false);
+        $this->savePost(self::KEY_OTHER, ['acf_fields' => ['prune_sheet' => $this->files['shared'], 'prune_text' => "[gallery id=\"$main_id\"]"]], false);
+        $shown = $this->requireOk('DELETE', '/media/unused', null, "post_id=$main_id")['body'];
+        $this->check('a file attached to a post whose [gallery] another post shows is kept', ($shown['deleted'] ?? null) === [] && $this->exists('sheet1'), json_encode($shown));
+        $this->savePost(self::KEY_OTHER, ['acf_fields' => ['prune_sheet' => $this->files['shared'], 'prune_text' => '']], false);
         $swept = $this->requireOk('DELETE', '/media/unused', null, "post_id=$main_id")['body'];
         $this->check('DELETE /media/unused deletes the unused files of the post', $this->sameIds((array) ($swept['deleted'] ?? []), ['sheet1']), json_encode($swept));
         $this->check('and keeps the ones in use', !$this->exists('sheet1') && $this->exists('thumb1') && $this->exists('shared') && $this->exists('row1'));

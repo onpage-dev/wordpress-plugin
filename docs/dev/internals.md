@@ -1006,11 +1006,21 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   serialized PHP, JSON or list value; keys and serialized string lengths are not values; a string
   inside a structure is read like a value of its own), `idsInContent()` (the whole numbers in block
   and shortcode attributes, whatever the attribute is called, and the editor markup) and
-  `refersToFile()` (the file's path, at any image size). The last one looks for the file in the text
+  `refersToFile()` (the file's path, at any image size, or an image WordPress makes of it: a PDF's
+  preview, a size in another format). The last one looks for the file in the text
   instead of reading URLs out of it, so what surrounds the path does not matter. Texts are read as
-  they are and decoded (`readings()`: JSON escapes, HTML entities, URL encoding, also nested).
+  they are and decoded (`readings()`: JSON escapes, HTML entities, URL encoding, also nested);
+  `rawHtml()` gives the HTML WPBakery stores in base64, and `galleryPosts()` the posts whose attached
+  files a `[gallery]` or a `[playlist]` shows without listing them.
   `uploadPathsInText()` only finds the candidates of a save. They are covered offline by
   `src/Tests/MediaUsageReferences.php`.
+- **What cannot be read is a use.** A structure deeper than 32 levels or larger than 100,000 items
+  gives every whole number written in it: serialized data can refer to itself, and walking it never
+  ends. A text beyond the limits of PCRE throws a `RangeException`, and `findUsedInChunk()` then keeps
+  the units whose ID or name part it holds. Comments are read with `idsInContent()` only: anyone can
+  write one, so they are never unserialized. A failed query throws (`rows()`): no rows would read as
+  "nothing uses it". `MediaPrune::flush()` catches it, logs it and deletes nothing, since the posts
+  are already saved.
 - **Units.** `resolveUnits()` groups an attachment imported by On Page® (it carries the index meta)
   with its WPML media translations, found through `icl_translations`. WPML Media Translation gives
   each language a copy sharing the original's file, and a post refers to the copy of its language,
@@ -1021,12 +1031,16 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   that are not attachments or revisions, trashed included; post content and excerpt; term
   descriptions; comments, order notes aside; term meta; options without transients) one keyset-paginated
   query narrows the rows with `LIKE '%<id>%'` and `LIKE '%<part of the file name>%'`, then the text
-  rules decide in PHP. The part is the longest one that JSON and URL encoding leave as it is
+  rules decide in PHP. A batch is 100 rows, since a page builder's page can be hundreds of KB; each one
+  starts where the previous ended, so small batches cost no more (the post meta query fixes its join
+  order for this: MySQL would otherwise start from the posts and sort every meta again each time). The part is the longest one that JSON and URL encoding leave as it is
   (`likeNeedle()`), and the patterns are compared as bytes: with the column's collation the same
-  query is about six times slower on long texts. Of the attachments only `_thumbnail_id` (a video's
-  poster) is read. `shownByParent()` keeps the files attached to a post with a `[gallery]` or a
-  `[playlist]`, which name none of them. Options are read as structured values
-  only for `theme_mods_*`, `options_*` and `widget_*`: other options are blobs full of unrelated
+  query is about six times slower on long texts. It is taken from the name without its extension, which
+  an image WordPress makes of the file can change. A text with `[vc_raw_` is always read. Of the
+  attachments only `_thumbnail_id` (a video's poster) is read. `shownByGalleries()` keeps the files
+  attached to the posts `galleryPosts()` finds in contents, excerpts, meta and options. Options are
+  read as structured values only for `theme_mods_*`, `options_*`, `widget_*` and those with an ACF
+  field reference next to them (`_<name>` = `field_…`, an option page with its own `post_id`): other options are blobs full of unrelated
   numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.
   WPML's index of a post's media (`copied_media_ids`, `referenced_media_ids`) is not read: it is made
   from the content and meta read here, and can lag behind them.
