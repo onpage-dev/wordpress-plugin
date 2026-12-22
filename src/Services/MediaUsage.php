@@ -27,7 +27,7 @@ namespace OnPage\Services;
  *    `[gallery ids]`, page builders), or the usual editor markup (`wp-image-N`, `attachment_id=N`).
  *
  * The poster of a video or audio attachment is used, and so are the files attached to a post that a
- * `[gallery]` or a `[playlist]` shows without naming them (see shownByGalleries()).
+ * gallery or a player shows without naming them (see shownByGalleries()).
  *
  * What cannot be read counts as a use: a text beyond the limits of PCRE, a structure too deep or too
  * large to walk. A query that fails is an error, and nothing is deleted.
@@ -55,19 +55,25 @@ class MediaUsage
     /** What WordPress adds to the name of an image: a size, `scaled`, `rotated`, the time of an edit. */
     private const SIZE_SUFFIX = '(?:-(?:\d+x\d+|scaled|rotated|e\d{10,}))';
 
+    /** The formats of an image, which WordPress can turn one into another. */
+    private const IMAGE_FORMATS = 'jpe?g|png|webp|avif|gif|hei[cf]';
+
     /**
-     * The images WordPress makes of a file under another name: the preview of a PDF (`a.pdf` →
-     * `a-pdf-212x300.jpg`) and the sizes saved in another format (`a.jpg` → `a-300x200.webp`,
-     * `a-300x200-jpg.webp`).
+     * What WordPress adds to the name of a file for the images it makes of it, whose extension can be
+     * another: the preview of a PDF (`a.pdf` → `a-pdf-212x300.jpg`) and the sizes saved in another
+     * format (`a.jpg` → `a-300x200.webp`, `a-300x200-jpg.webp`).
      */
-    private const GENERATED_IMAGE = '(?:' . self::SIZE_SUFFIX . '|-(?:pdf(?:-\d{1,2}(?=[.-]))?+|jpe?g|png|heic))++\.(?:jpe?g|png|webp|avif|gif)';
+    private const IMAGE_SUFFIX = '(?:' . self::SIZE_SUFFIX . '|-(?:pdf(?:-\d{1,2}(?=[.-]))?+|' . self::IMAGE_FORMATS . '))';
 
     /** The WPBakery elements that keep their HTML encoded, out of reach of a search in the text. */
     private const RAW_HTML_SHORTCODE = '[vc_raw_';
 
-    /** How deep, and through how many items, a structured value is walked (see idsInValue()). */
+    /** What shows the files attached to a post without naming them (see galleryPosts()). */
+    private const ATTACHED_FILES_MARKUP = ['[gallery', '[playlist', '[video', '[audio', 'attached-media'];
+
+    /** How deep a structured value is walked, and how many times its own length is read (see idsInValue()). */
     private const MAX_DEPTH = 32;
-    private const MAX_ITEMS = 100000;
+    private const MAX_READS = 8;
 
     /** Candidates checked per query: each one adds two LIKE conditions. */
     private const CHUNK_SIZE = 100;
@@ -88,33 +94,35 @@ class MediaUsage
      * so JSON or a text inside a serialized array counts too. Any other text refers to the IDs in its
      * markup (see idsInContent()): a number inside a sentence is not a reference.
      *
-     * A structure too deep or too large to walk, as serialized data that refers to itself can be,
-     * gives every whole number written in it.
+     * A structure that cannot be walked in a time proportional to its length gives every whole number
+     * written in it: serialized data can refer to itself, or repeat a long text a thousand times in a
+     * few bytes, and a visitor can write one (a field of an order).
      *
      * @return array<int, int>
      */
     public static function idsInValue(string $value): array
     {
         $ids = [];
-        $items_left = self::MAX_ITEMS;
-        if (!self::collectIds($value, $ids, $items_left)) {
+        $bytes_left = self::MAX_READS * strlen($value);
+        if (!self::collectIds($value, $ids, $bytes_left)) {
             foreach (self::readings($value) as $text) {
-                foreach (self::wholeNumbers(str_replace(['\\n', '\\r', '\\t'], ' ', $text)) as $id) $ids[] = $id;
+                foreach (self::wholeNumbers($text) as $id) $ids[$id] = true;
             }
         }
 
-        return array_values(array_unique($ids));
+        return array_keys($ids);
     }
 
     /**
      * Adds the IDs of a value, or of the values of a decoded structure (not its keys).
      *
-     * @param array<int, int> $ids
-     * @return bool False when it stopped before the end, at MAX_DEPTH or after MAX_ITEMS.
+     * @param array<int, true> $ids Keyed by ID.
+     * @return bool False when it stopped before the end, at MAX_DEPTH or with no bytes left to read.
      */
-    private static function collectIds(mixed $data, array &$ids, int &$items_left, int $depth = 0): bool
+    private static function collectIds(mixed $data, array &$ids, int &$bytes_left, int $depth = 0): bool
     {
-        if ($depth > self::MAX_DEPTH || --$items_left < 0) return false;
+        $bytes_left -= is_string($data) ? strlen($data) : 1;
+        if ($depth > self::MAX_DEPTH || $bytes_left < 0) return false;
 
         if (is_object($data)) {
             // Incomplete classes (unserialize with allowed_classes false) read like arrays.
@@ -123,13 +131,13 @@ class MediaUsage
 
         if (is_array($data)) {
             foreach ($data as $item) {
-                if (!self::collectIds($item, $ids, $items_left, $depth + 1)) return false;
+                if (!self::collectIds($item, $ids, $bytes_left, $depth + 1)) return false;
             }
             return true;
         }
 
         if (is_int($data)) {
-            if ($data > 0) $ids[] = $data;
+            if ($data > 0) $ids[$data] = true;
             return true;
         }
 
@@ -138,16 +146,21 @@ class MediaUsage
         $value = trim($data);
         if ($value === '') return true;
 
-        // An ID, a list (`2887,2977`, `2887 2977`), or an ID with something after it (`2887|full`).
-        if (preg_match('/^[\s,;|]*+\d++(?:\s*+[,;|]\s*+[\w-]*+|\s++\d++)*+$/', $value) !== 0) {
-            foreach (self::wholeNumbers($value) as $id) $ids[] = $id;
+        // An ID, a list (`2887,2977`, `2887 2977`), or an ID with something after it (`2887|full|https://…`).
+        if (preg_match('/^[\s,;|]*+\d++(?:\s*+[,;|]\s*+[\w-]*+|\s++\d++)*+$|^\d++\s*+\|/', $value) !== 0) {
+            foreach (self::wholeNumbers($value) as $id) $ids[$id] = true;
             return true;
         }
 
         $decoded = self::decodeStructure($value);
-        if ($decoded !== null) return self::collectIds($decoded, $ids, $items_left, $depth + 1);
+        if ($decoded === null) {
+            // JSON encoded for a URL or for HTML.
+            $readings = self::readings($value);
+            $decoded = isset($readings[1]) ? self::decodeStructure(trim($readings[1])) : null;
+        }
+        if ($decoded !== null) return self::collectIds($decoded, $ids, $bytes_left, $depth + 1);
 
-        foreach (self::idsInContent($value) as $id) $ids[] = $id;
+        foreach (self::idsInContent($value) as $id) $ids[$id] = true;
 
         return true;
     }
@@ -155,6 +168,8 @@ class MediaUsage
     /** The data of a serialized or JSON value, or null when the value is a text. */
     private static function decodeStructure(string $value): mixed
     {
+        if ($value === '') return null;
+
         if (preg_match('/^[aOsi]:\d+[:;]/', $value)) {
             $data = @unserialize($value, ['allowed_classes' => false]);
 
@@ -168,17 +183,24 @@ class MediaUsage
             return is_array($data) ? $data : null;
         }
 
+        if ($value[0] === '"') {
+            $data = json_decode($value);
+
+            return is_string($data) ? $data : null;
+        }
+
         return null;
     }
 
     /**
-     * The numbers of a text that stand alone: not `300px`, `1.5` or `c12`.
+     * The numbers of a text that stand alone: not `300px`, `1.5` or `c12`. The `\n` of a JSON text is a
+     * space, not the letter before a number.
      *
      * @return array<int, int>
      */
     private static function wholeNumbers(string $text): array
     {
-        return array_map('intval', self::allMatches('/(?<![\w.])\d++(?!\w|\.\d)/', $text)[0]);
+        return array_map('intval', self::allMatches('/(?<![\w.])\d++(?!\w|\.\d)/', str_replace(['\\n', '\\r', '\\t'], ' ', $text))[0]);
     }
 
     /**
@@ -205,7 +227,7 @@ class MediaUsage
     {
         $ids = [];
 
-        foreach (array_merge(self::blockTags($content), self::allMatches('/\[[a-z][^\[\]]*+\]/i', $content)[0]) as $tag) {
+        foreach (array_merge(self::blockTags($content), self::allMatches('/\[(?:[a-z]|\d[\w-]*+\s)[^\[\]]*+\]/i', $content)[0]) as $tag) {
             // Only as a page reads it: `%222887%22` is 2887 in quotes, not 222887.
             $readings = self::readings($tag);
             foreach (self::wholeNumbers(end($readings)) as $id) $ids[] = $id;
@@ -214,6 +236,8 @@ class MediaUsage
         foreach (self::readings($content) as $text) {
             $markup = self::allMatches('/(?:wp-image-|attachment[_-]id=|attachment-|"id"\s*:\s*|"mediaId"\s*:\s*)"?(\d+)/i', $text);
             foreach ($markup[1] as $id) $ids[] = (int) $id;
+
+            foreach (self::allMatches('/\bdata-[\w-]++=["\'](\d++)["\']/i', $text)[1] as $id) $ids[] = (int) $id;
 
             foreach (self::allMatches('/(?:\b|_)ids?\s*+=\s*+["\']([\d,\s]++)["\']/i', $text)[1] as $list) {
                 foreach (self::wholeNumbers($list) as $id) $ids[] = $id;
@@ -235,10 +259,17 @@ class MediaUsage
         $start = 0;
         while (($start = strpos($content, '<!--', $start)) !== false) {
             $name = $start + 4 + strspn($content, " \t\r\n", $start + 4);
-            $end = substr_compare($content, 'wp:', $name, 3, true) === 0 ? strpos($content, '-->', $name) : false;
-            if ($end !== false) $tags[] = substr($content, $start, $end - $start);
+            if (substr_compare($content, 'wp:', $name, 3, true) !== 0) {
+                $start += 4;
+                continue;
+            }
 
-            $start = $end === false ? $start + 4 : $end;
+            // With no `-->` from here on, no other block is closed either.
+            $end = strpos($content, '-->', $name);
+            if ($end === false) break;
+
+            $tags[] = substr($content, $start, $end - $start);
+            $start = $end;
         }
 
         return $tags;
@@ -255,26 +286,33 @@ class MediaUsage
         if (!str_contains($content, self::RAW_HTML_SHORTCODE)) return [];
 
         return array_map(
-            static fn(string $encoded): string => rawurldecode((string) base64_decode($encoded)),
-            self::allMatches('/\[vc_raw_(?:html|js)\b[^\[\]]*+\]([A-Za-z0-9+\/=\s]++)/', $content)[1]
+            static fn(string $encoded): string => rawurldecode((string) base64_decode(strip_tags($encoded))),
+            self::allMatches('/\[vc_raw_(?:html|js)\b[^\[\]]*+\]([^\[]++)/', $content)[1]
         );
     }
 
     /**
-     * The posts whose attached files a text shows without naming them: a `[gallery]` or a `[playlist]`
-     * that lists no files shows those of the post in its `id`, or of the post it is in.
+     * The posts whose attached files a text shows without naming them. A `[gallery]` or a `[playlist]`
+     * that lists no files shows those of the post in its `id`, or of the post it is in; so do a
+     * `[video]` or an `[audio]` with no source, and the gallery block with dynamic content.
      *
-     * @param int $post_id The post the text is in; 0 for a text that any page can show (a widget).
+     * @param int $post_id The post the text is in; 0 for a text any page can show (a widget, a template).
      * @return array<int, int> Post IDs; 0 means any post.
      */
     public static function galleryPosts(string $text, int $post_id): array
     {
         $posts = [];
         foreach (self::readings($text) as $reading) {
-            foreach (self::allMatches('/\[(?:gallery|playlist)\b([^\[\]]*+)/', $reading)[1] as $attributes) {
+            if (str_contains($reading, 'core/attached-media')) $posts[] = $post_id;
+
+            foreach (self::allMatches('/\[(?:gallery|playlist)(?![\w-])([^\[\]]*+)/', $reading)[1] as $attributes) {
                 if (preg_match('/(?<![\w-])(?:ids|include)\s*+=\s*+["\']?\s*+\d/', $attributes)) continue;
 
                 $posts[] = preg_match('/(?<![\w-])id\s*+=\s*+["\']?\s*+(\d++)/', $attributes, $match) ? (int) $match[1] : $post_id;
+            }
+
+            foreach (self::allMatches('/\[(?:video|audio)(?![\w-])([^\[\]]*+)/', $reading)[1] as $attributes) {
+                if (!preg_match('/(?<![\w-])(?:src|mp4|m4v|webm|ogv|flv|mp3|ogg|flac|m4a|wav)\s*+=\s*+["\']?\s*+[^\s"\']/', $attributes)) $posts[] = $post_id;
             }
         }
 
@@ -303,16 +341,16 @@ class MediaUsage
     private static function readings(string $text): array
     {
         $plain = $text;
-        for ($i = 0; $i < 3; $i++) {
+        for ($i = 0; $i < 5; $i++) {
             $before = $plain;
 
             if (str_contains($plain, '\\')) {
+                // From left to right, one level at a time: in a JSON inside another, `\\u00e8` is `\u00e8`.
                 $plain = preg_replace_callback(
-                    '/(?:\\\\u[0-9a-f]{4})++/i',
-                    static fn(array $match): string => (string) (json_decode('"' . $match[0] . '"') ?? $match[0]),
+                    '/(?:\\\\u[0-9a-f]{4})++|\\\\([\\\\\/"\'])/i',
+                    static fn(array $match): string => $match[1] ?? (string) (json_decode('"' . $match[0] . '"') ?? $match[0]),
                     $plain
                 ) ?? throw new \RangeException(preg_last_error_msg());
-                $plain = str_replace(['\\/', '\\"', "\\'", '\\\\'], ['/', '"', "'", '\\'], $plain);
             }
             if (str_contains($plain, '&')) $plain = html_entity_decode($plain, ENT_QUOTES | ENT_HTML5, 'UTF-8');
             if (str_contains($plain, '%')) $plain = rawurldecode($plain);
@@ -344,11 +382,16 @@ class MediaUsage
 
         [$stem, $extension] = self::splitExtension($file);
 
+        // An image can be shown in another format under its own name; a PDF and an image of the same name
+        // are two files.
+        $is_image = preg_match('/^\.(?:' . self::IMAGE_FORMATS . ')$/i', $extension) === 1;
+        $pattern = '#(?:(?<![\w.-])|(?<=\\\\[nrt]))' . preg_quote($stem, '#')
+            . '(?:' . self::SIZE_SUFFIX . '*+' . preg_quote($extension, '#')
+            . '|' . self::IMAGE_SUFFIX . ($is_image ? '*+' : '++') . '\.(?:' . self::IMAGE_FORMATS . '))(?![A-Za-z0-9])#';
+
         foreach ($readings as $reading) {
             if (!str_contains($reading, $stem)) continue;
 
-            $pattern = '#(?<![\w.-])' . preg_quote($stem, '#')
-                . '(?:' . self::SIZE_SUFFIX . '*+' . preg_quote($extension, '#') . '|' . self::GENERATED_IMAGE . ')(?![A-Za-z0-9])#';
             // `false`, a text the regular expression cannot go through, counts as a use.
             if (preg_match($pattern, $reading) !== 0) return true;
         }
@@ -747,7 +790,7 @@ class MediaUsage
         // field of an option page ACF saves `_<name>` with the key of the field, whatever the page calls them.
         self::scan(
             "SELECT option_id AS cursor_id, option_value AS value, option_name AS name,
-                    (SELECT f.option_value FROM {$wpdb->options} f WHERE f.option_name = CONCAT('_', o.option_name)) AS field
+                    (SELECT f.option_value FROM {$wpdb->options} f WHERE f.option_name = CONCAT('_', o.option_name) LIMIT 1) AS field
              FROM {$wpdb->options} o
              WHERE option_name NOT LIKE %s AND option_name NOT LIKE %s
                AND (" . str_replace('{col}', 'option_value', $like_sql) . ')
@@ -765,8 +808,8 @@ class MediaUsage
     }
 
     /**
-     * The units with an attachment that a `[gallery]` or a `[playlist]` shows without naming it (see
-     * galleryPosts()), wherever the shortcode is: a content, an excerpt, a text field, a widget.
+     * The units with an attachment that a gallery or a player shows without naming it (see galleryPosts()),
+     * wherever that is: a content, an excerpt, a text field, a term, a widget, a template.
      *
      * @param array<int, array{members: array<int, int>, file: string}> $units Keyed by original ID.
      * @return array<int, true> Original IDs.
@@ -793,29 +836,46 @@ class MediaUsage
 
         $shown = [];
         $on_value = static function (string $value, array $row) use (&$shown): void {
+            $in_post = self::isPagePart((string) $row['post_type']) ? 0 : (int) $row['post_id'];
             try {
-                foreach (self::galleryPosts($value, (int) $row['post_id']) as $post_id) $shown[$post_id] = true;
+                foreach (self::galleryPosts($value, $in_post) as $post_id) $shown[$post_id] = true;
             } catch (\RangeException) {
                 $shown[0] = true;
             }
         };
-        $like = '({col} LIKE CAST(%s AS BINARY) OR {col} LIKE CAST(%s AS BINARY))';
+        $like = implode(' OR ', array_fill(0, count(self::ATTACHED_FILES_MARKUP), '{col} LIKE CAST(%s AS BINARY)'));
+        $like_args = array_map(static fn(string $markup): string => "%$markup%", self::ATTACHED_FILES_MARKUP);
         $sources = [
-            [$wpdb->posts, 'ID', 'ID', 'post_content', "post_type <> 'revision'"],
-            [$wpdb->posts, 'ID', 'ID', 'post_excerpt', "post_type <> 'revision'"],
-            [$wpdb->postmeta, 'meta_id', 'post_id', 'meta_value', '1 = 1'],
-            [$wpdb->options, 'option_id', '0', 'option_value', "LEFT(option_name, 11) <> '_transient_' AND LEFT(option_name, 16) <> '_site_transient_'"],
+            [$wpdb->posts, 'ID', 'ID', 'post_type', 'post_content', "post_type <> 'revision'"],
+            [$wpdb->posts, 'ID', 'ID', 'post_type', 'post_excerpt', "post_type <> 'revision'"],
+            ["{$wpdb->postmeta} STRAIGHT_JOIN {$wpdb->posts} ON ID = post_id", 'meta_id', 'post_id', 'post_type', 'meta_value', "post_type <> 'revision'"],
+            [$wpdb->term_taxonomy, 'term_taxonomy_id', '0', "''", 'description', '1 = 1'],
+            [$wpdb->termmeta, 'meta_id', '0', "''", 'meta_value', '1 = 1'],
+            [$wpdb->options, 'option_id', '0', "''", 'option_value', "LEFT(option_name, 11) <> '_transient_' AND LEFT(option_name, 16) <> '_site_transient_'"],
         ];
-        foreach ($sources as [$table, $id, $post_id, $column, $where]) {
+        foreach ($sources as [$table, $id, $post_id, $post_type, $column, $where]) {
             self::scan(
-                "SELECT $id AS cursor_id, $post_id AS post_id, $column AS value FROM $table
-                 WHERE $where AND " . str_replace('{col}', $column, $like) . " AND $id > %d ORDER BY $id",
-                ['%[gallery%', '%[playlist%'],
+                "SELECT $id AS cursor_id, $post_id AS post_id, $post_type AS post_type, $column AS value FROM $table
+                 WHERE $where AND (" . str_replace('{col}', $column, $like) . ") AND $id > %d ORDER BY $id",
+                $like_args,
                 $on_value
             );
         }
 
         return array_replace([], ...array_values(isset($shown[0]) ? $attached : array_intersect_key($attached, $shown)));
+    }
+
+    /**
+     * Whether other pages show the posts of a type as a part of themselves: synced patterns, templates and
+     * their parts, page builder templates. A gallery there shows the files of the page it ends up in.
+     */
+    private static function isPagePart(string $post_type): bool
+    {
+        $type = \get_post_type_object($post_type);
+
+        return $type !== null
+            && (\post_type_supports($post_type, 'editor') || \post_type_supports($post_type, 'elementor'))
+            && ($type->exclude_from_search || !\is_post_type_viewable($type));
     }
 
     /** @return array<int, int> */
@@ -865,7 +925,8 @@ class MediaUsage
 
     /**
      * The longest part of a file name that every spelling of its URL holds: letters, digits, `-` and
-     * `_`, that JSON and URL encoding leave as they are. An accent or a double hyphen splits the name.
+     * `_`, that JSON and URL encoding leave as they are. An accent or a double hyphen, also one a size
+     * makes with the end of the name, splits it.
      * The extension is left out, since an image WordPress makes of the file can have another; a name
      * with no such part (`照片.jpg`) is looked for by its folder.
      */
@@ -875,6 +936,7 @@ class MediaUsage
         foreach ([basename($stem), dirname($stem), $path] as $name) {
             $needle = '';
             foreach (preg_split('/[^A-Za-z0-9_-]+|--+/', $name) as $part) {
+                $part = trim($part, '-');
                 if (strlen($part) > strlen($needle)) $needle = $part;
             }
             if ($needle !== '') return $needle;

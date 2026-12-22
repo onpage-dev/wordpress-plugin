@@ -1011,12 +1011,14 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   instead of reading URLs out of it, so what surrounds the path does not matter. Texts are read as
   they are and decoded (`readings()`: JSON escapes, HTML entities, URL encoding, also nested);
   `rawHtml()` gives the HTML WPBakery stores in base64, and `galleryPosts()` the posts whose attached
-  files a `[gallery]` or a `[playlist]` shows without listing them.
+  files a text shows without listing them (`[gallery]`, `[playlist]`, a `[video]` or an `[audio]` with
+  no source, the gallery block with `core/attached-media`).
   `uploadPathsInText()` only finds the candidates of a save. They are covered offline by
   `src/Tests/MediaUsageReferences.php`.
-- **What cannot be read is a use.** A structure deeper than 32 levels or larger than 100,000 items
-  gives every whole number written in it: serialized data can refer to itself, and walking it never
-  ends. A text beyond the limits of PCRE throws a `RangeException`, and `findUsedInChunk()` then keeps
+- **What cannot be read is a use.** A structure deeper than 32 levels, or that takes more than eight
+  times its own length to read, gives every whole number written in it: serialized data can refer to
+  itself or hold a long text thousands of times in a few KB, and a customer can write one in a field of
+  an order. The time and the memory of a check therefore grow with the size of the data only. A text beyond the limits of PCRE throws a `RangeException`, and `findUsedInChunk()` then keeps
   the units whose ID or name part it holds. Comments are read with `idsInContent()` only: anyone can
   write one, so they are never unserialized. A failed query throws (`rows()`): no rows would read as
   "nothing uses it". `MediaPrune::flush()` catches it, logs it and deletes nothing, since the posts
@@ -1038,7 +1040,10 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   query is about six times slower on long texts. It is taken from the name without its extension, which
   an image WordPress makes of the file can change. A text with `[vc_raw_` is always read. Of the
   attachments only `_thumbnail_id` (a video's poster) is read. `shownByGalleries()` keeps the files
-  attached to the posts `galleryPosts()` finds in contents, excerpts, meta and options. Options are
+  attached to the posts `galleryPosts()` finds in contents, excerpts, meta, terms and options. In a
+  text other pages show as a part of themselves (`isPagePart()`: a synced pattern, a template), in a
+  term and in an option the gallery shows the files of the page it ends up in, so every attached file is
+  kept. Options are
   read as structured values only for `theme_mods_*`, `options_*`, `widget_*` and those with an ACF
   field reference next to them (`_<name>` = `field_…`, an option page with its own `post_id`): other options are blobs full of unrelated
   numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.

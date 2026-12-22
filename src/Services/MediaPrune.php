@@ -382,7 +382,7 @@ class MediaPrune
     /**
      * Deletes units: the WPML copies first, then the original, so the shared file goes with the
      * last one (WPML keeps a file while another attachment still points to it). A member WordPress
-     * refuses to delete is skipped.
+     * refuses to delete, or whose deletion fails, is skipped.
      *
      * @param array<int, array<int, int>> $units Map original ID => member IDs.
      * @return array<int, int> The deleted IDs.
@@ -394,7 +394,14 @@ class MediaPrune
             $copies = array_values(array_diff($members, [$original]));
             foreach (array_merge($copies, [$original]) as $id) {
                 // wp_delete_attachment() also deletes the file and every meta row, On Page® index included.
-                if (\wp_delete_attachment($id, true)) $deleted[] = $id;
+                try {
+                    $is_deleted = (bool) \wp_delete_attachment($id, true);
+                } catch (\Throwable $error) {
+                    // Another plugin's hook failed, before or after the deletion.
+                    error_log("On Page® media $id: " . $error->getMessage());
+                    $is_deleted = \get_post($id) === null;
+                }
+                if ($is_deleted) $deleted[] = $id;
             }
         }
 

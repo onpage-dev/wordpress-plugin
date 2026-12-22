@@ -61,6 +61,10 @@ class MediaUsageReferences
             self::expect('list that starts with a comma', MediaUsage::idsInValue(',2887,2977,'), [2887, 2977]),
             self::expect('list separated by spaces', MediaUsage::idsInValue('2887 2977'), [2887, 2977]),
             self::expect('a measure', MediaUsage::idsInValue('2887 mm'), []),
+            self::expect('ID, size and URL', MediaUsage::idsInValue('2887|full|https://a.it/x.jpg'), [2887]),
+            self::expect('ID as a JSON string', MediaUsage::idsInValue('"2887"'), [2887]),
+            self::expect('JSON encoded for a URL', MediaUsage::idsInValue(rawurlencode('{"image":2887}')), [2887]),
+            self::expect('JSON encoded for HTML', MediaUsage::idsInValue(htmlspecialchars('{"image":2887}')), [2887]),
             // A value inside a value is read like one of its own
             self::expect('JSON in a serialized array', MediaUsage::idsInValue(serialize(['data' => '{"image":2887}'])), [2887]),
             self::expect('serialized twice', MediaUsage::idsInValue(serialize(serialize(['2887']))), [2887]),
@@ -87,12 +91,28 @@ class MediaUsageReferences
         $errors = array_merge(
             self::expect('an array that holds itself', array_intersect([3362], MediaUsage::idsInValue('a:3:{i:0;R:1;i:1;R:1;i:2;i:3362;}')), [3362]),
             self::expect('an array held twice at every level', array_intersect([2887], MediaUsage::idsInValue($doubled)), [2887]),
+            self::expect('a text held thousands of times', array_intersect([2887], MediaUsage::idsInValue(
+                'a:9001:{i:0;s:90008:"' . str_repeat('[x 2887]', 11251) . '";' . implode('', array_map(static fn(int $i): string => "i:$i;R:2;", range(1, 9000))) . '}'
+            )), [2887]),
             self::expect('60 levels, serialized', array_intersect([2887], MediaUsage::idsInValue(serialize($nested))), [2887]),
             self::expect('60 levels, JSON', array_intersect([2887], MediaUsage::idsInValue((string) json_encode($nested))), [2887]),
             self::expect('a block of two million characters', MediaUsage::idsInContent('<!-- wp:x {"id":2887,"src":"' . str_repeat('ab-', 700000) . '"} -->'), [2887]),
         );
 
-        return array_merge($errors, self::expect('all of them under 5 seconds', microtime(true) - $started < 5, true));
+        // Pieces a regular expression or a search could go over again and again, 300 KB of each.
+        foreach (['<!-- wp:', '<!-- ', '[a', '[gallery ', '[vc_raw_html', '[vc_raw_html]a', '\\', '\\u00', '%25', '&amp;', '"id" ', 'id = "1 ', 'data-', '2887,', '2887 ', '1', '-1x', 'photo-1', 'uploads/', '{"a":', '[1,', '"\\"'] as $piece) {
+            $text = str_repeat($piece, intdiv(300000, strlen($piece)));
+            $piece_started = microtime(true);
+            MediaUsage::idsInValue($text);
+            MediaUsage::idsInContent($text);
+            MediaUsage::rawHtml($text);
+            MediaUsage::galleryPosts($text, 1);
+            MediaUsage::uploadPathsInText($text);
+            MediaUsage::refersToFile($text, '2026/12/photo.jpg');
+            $errors = array_merge($errors, self::expect("300 KB of $piece under a second", microtime(true) - $piece_started < 1, true));
+        }
+
+        return array_merge($errors, self::expect('all of them under 10 seconds', microtime(true) - $started < 10, true));
     }
 
     private static function caseRawHtml(): array
@@ -102,6 +122,7 @@ class MediaUsageReferences
         return array_merge(
             self::expect('WPBakery Raw HTML', MediaUsage::rawHtml('[vc_row][vc_raw_html css="x"]' . base64_encode(rawurlencode($html)) . '[/vc_raw_html][/vc_row]'), [$html]),
             self::expect('WPBakery Raw JS', MediaUsage::rawHtml('[vc_raw_js]' . base64_encode(rawurlencode($html)) . '[/vc_raw_js]'), [$html]),
+            self::expect('in a paragraph', MediaUsage::rawHtml('[vc_raw_html]<p>' . base64_encode(rawurlencode($html)) . '</p>[/vc_raw_html]'), [$html]),
             self::expect('no such element', MediaUsage::rawHtml('[vc_column_text]' . base64_encode($html) . '[/vc_column_text]'), []),
         );
     }
@@ -116,7 +137,12 @@ class MediaUsageReferences
             self::expect('in a widget', MediaUsage::galleryPosts('[gallery]', 0), [0]),
             self::expect('with its own list', MediaUsage::galleryPosts('[gallery ids="2887,2977"]', 5), []),
             self::expect('with an empty list', MediaUsage::galleryPosts('[gallery ids=""]', 5), [5]),
-            self::expect('another shortcode', MediaUsage::galleryPosts('[gallery_slider][galleries]', 5), []),
+            self::expect('another shortcode', MediaUsage::galleryPosts('[gallery_slider][galleries][video-gallery]', 5), []),
+            self::expect('gallery block with dynamic content', MediaUsage::galleryPosts('<!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /-->', 5), [5]),
+            self::expect('the same block in JSON', MediaUsage::galleryPosts('{"c":"{\\"source\\":\\"core\\/attached-media\\"}"}', 5), [5]),
+            self::expect('[video] with no source', MediaUsage::galleryPosts('[video width="640"][/video]', 5), [5]),
+            self::expect('[audio] with no source', MediaUsage::galleryPosts('[audio]', 5), [5]),
+            self::expect('[video] with its source', MediaUsage::galleryPosts('[video width="640" mp4="https://a.it/x.mp4"][/video]', 5), []),
         );
     }
 
@@ -150,6 +176,10 @@ class MediaUsageReferences
             self::expect('Divi gallery', MediaUsage::idsInContent('[et_pb_gallery gallery_ids="2887,2977"]'), [2887, 2977]),
             self::expect('Avada image', MediaUsage::idsInContent('[fusion_imageframe image_id="2887|full" /]'), [2887]),
             self::expect('data attribute', MediaUsage::idsInContent('<a data-attachment-id="2887">x</a>'), [2887]),
+            self::expect('another data attribute', MediaUsage::idsInContent('<a data-image="2887" data-width="300px">x</a>'), [2887]),
+            self::expect('shortcode that starts with a digit', MediaUsage::idsInContent('[3col image="2887"]'), [2887]),
+            self::expect('a footnote', MediaUsage::idsInContent('acciaio [2887]'), []),
+            self::expect('lines in a block', MediaUsage::idsInContent('<!-- wp:x {"list":"2887\\n2977"} /-->'), [2887, 2977]),
             self::expect('sizes in a block', MediaUsage::idsInContent('<!-- wp:x {"w":"2887px","h":28.87,"c":"c2887"} /-->'), []),
             self::expect('a number after a block', MediaUsage::idsInContent('<!-- wp:x {} -->2887<!-- /wp:x -->'), []),
         );
@@ -195,12 +225,18 @@ class MediaUsageReferences
             // Images WordPress makes of the file, under another name
             ['a size in another format', str_replace('photo.jpg', 'photo-300x200.webp', $url), $file, true],
             ['a size in another format, format in the name', str_replace('photo.jpg', 'photo-300x200-jpg.webp', $url), $file, true],
+            ['the image in another format', str_replace('photo.jpg', 'photo.webp', $url), $file, true],
+            ['a size in a third format', str_replace('photo.jpg', 'photo-300x200-webp.avif', $url), $file, true],
+            ['a path on a new line of a JSON text', (string) json_encode(['a' => "scheda:\n2026/12/photo.jpg"], JSON_UNESCAPED_SLASHES), $file, true],
+            ['JSON in JSON, accented name', (string) json_encode(['a' => json_encode(['src' => 'https://a.it/wp-content/uploads/2026/12/curva-90°.pdf'])]), '2026/12/curva-90°.pdf', true],
+            ['JSON in JSON in JSON', (string) json_encode([json_encode([json_encode(['https://a.it/wp-content/uploads/2026/12/схема.pdf'])])]), '2026/12/схема.pdf', true],
             ['preview of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf-212x300.jpg', '2026/12/scheda.pdf', true],
             ['whole preview of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf.jpg', '2026/12/scheda.pdf', true],
             ['preview of a PDF, name already taken', 'https://a.it/wp-content/uploads/2026/12/scheda-pdf-1-212x300.jpg', '2026/12/scheda.pdf', true],
             ['preview of the -1 copy of a PDF', 'https://a.it/wp-content/uploads/2026/12/scheda-1-pdf-212x300.jpg', '2026/12/scheda.pdf', false],
             // Other files
-            ['the same name in another format', str_replace('photo.jpg', 'photo.webp', $url), $file, false],
+            ['a PDF and an image of the same name', str_replace('photo.jpg', 'photo.pdf', $url), $file, false],
+            ['an image and a PDF of the same name', $url, '2026/12/photo.pdf', false],
             ['the -1 copy', str_replace('photo.', 'photo-1.', $url), $file, false],
             ['another extension', str_replace('.jpg', '.jpgx', $url), $file, false],
             ['a longer name', str_replace('photo.', 'my-photo.', $url), 'photo.jpg', false],
