@@ -11,8 +11,9 @@ require_once dirname(__DIR__) . '/Services/MediaUsage.php';
  *
  * A file is deleted only when nothing refers to it, so these rules decide what is safe to delete.
  * They must find every usual form of reference (an ID as a whole value, in a serialized ACF
- * gallery, in a comma list, in editor markup; a file URL, at any image size, with JSON-escaped
- * slashes) and must not read a number inside plain text, or a longer number, as a reference.
+ * gallery, in a list, in a block, in a shortcode, in editor markup; a file, at any image size, in
+ * HTML, JSON or URL-encoded text) and must not read a number inside plain text, or a longer number,
+ * as a reference.
  *
  * Needs no WordPress, no site and no `.env`: only the text helpers are called.
  *
@@ -53,6 +54,19 @@ class MediaUsageReferences
             self::expect('decimal in JSON', MediaUsage::idsInValue('{"price":2887.5}'), []),
             self::expect('JSON keys are not values', MediaUsage::idsInValue('{"2887":"x"}'), []),
             self::expect('nested comma list', MediaUsage::idsInValue('a:1:{s:3:"ids";s:9:"2887,2977";}'), [2887, 2977]),
+            // An ID with something after it
+            self::expect('ID and size', MediaUsage::idsInValue('2887|full'), [2887]),
+            self::expect('list with a trailing comma', MediaUsage::idsInValue('2887,'), [2887]),
+            self::expect('ID and size in an array', MediaUsage::idsInValue(serialize(['image' => '2887|full'])), [2887]),
+            // A value inside a value is read like one of its own
+            self::expect('JSON in a serialized array', MediaUsage::idsInValue(serialize(['data' => '{"image":2887}'])), [2887]),
+            self::expect('serialized twice', MediaUsage::idsInValue(serialize(serialize(['2887']))), [2887]),
+            self::expect('text in a serialized array', MediaUsage::idsInValue(serialize(['html' => '<p>x</p>[gallery ids="2887"]'])), [2887]),
+            self::expect('JSON with its slashes', MediaUsage::idsInValue('{\\"image\\":2887}'), [2887]),
+            // A text saved in a meta (ACF WYSIWYG) is read like post content
+            self::expect('shortcode in a text', MediaUsage::idsInValue('<p>x</p>[gallery ids="2887"]'), [2887]),
+            self::expect('a value that starts with a shortcode', MediaUsage::idsInValue('[gallery ids="2887"]'), [2887]),
+            self::expect('image class in a text', MediaUsage::idsInValue('<img class="wp-image-2887">'), [2887]),
         );
     }
 
@@ -75,6 +89,19 @@ class MediaUsageReferences
             self::expect('gallery shortcode', MediaUsage::idsInContent('[gallery ids="2887, 2977"]'), [2887, 2977]),
             self::expect('attachment_id link', MediaUsage::idsInContent('?attachment_id=2887'), [2887]),
             self::expect('a number in text', MediaUsage::idsInContent('<p>Product 2887 is new</p>'), []),
+            // Blocks and page builders name their attributes freely
+            self::expect('ACF block, image', MediaUsage::idsInContent('<!-- wp:acf/hero {"data":{"immagine":2887,"_immagine":"field_1"}} /-->'), [2887]),
+            self::expect('ACF block, gallery', MediaUsage::idsInContent('<!-- wp:acf/hero {"data":{"galleria":["2887","2977"]}} /-->'), [2887, 2977]),
+            self::expect('gallery block', MediaUsage::idsInContent('<!-- wp:gallery {"ids":[2887]} /-->'), [2887]),
+            self::expect('cover block', MediaUsage::idsInContent('<!-- wp:cover {"backgroundImageId":2887} /-->'), [2887]),
+            self::expect('WPBakery image', MediaUsage::idsInContent('[vc_single_image image="2887" img_size="full"]'), [2887]),
+            self::expect('WPBakery gallery', MediaUsage::idsInContent('[vc_gallery images="2887,2977"]'), [2887, 2977]),
+            self::expect('WPBakery encoded JSON', MediaUsage::idsInContent('[vc_x values="%5B%7B%22image%22%3A%222887%22%7D%5D"]'), [2887]),
+            self::expect('Divi gallery', MediaUsage::idsInContent('[et_pb_gallery gallery_ids="2887,2977"]'), [2887, 2977]),
+            self::expect('Avada image', MediaUsage::idsInContent('[fusion_imageframe image_id="2887|full" /]'), [2887]),
+            self::expect('data attribute', MediaUsage::idsInContent('<a data-attachment-id="2887">x</a>'), [2887]),
+            self::expect('sizes in a block', MediaUsage::idsInContent('<!-- wp:x {"w":"2887px","h":28.87,"c":"c2887"} /-->'), []),
+            self::expect('a number after a block', MediaUsage::idsInContent('<!-- wp:x {} -->2887<!-- /wp:x -->'), []),
         );
     }
 
@@ -89,6 +116,47 @@ class MediaUsageReferences
             self::expect('query string', MediaUsage::uploadPathsInText('/wp-content/uploads/2026/12/a.pdf?v=2'), ['2026/12/a.pdf']),
             self::expect('no uploads', MediaUsage::uploadPathsInText('https://a.it/other/a.pdf'), []),
         );
+    }
+
+    private static function caseRefersToFile(): array
+    {
+        $file = '2026/12/photo.jpg';
+        $url = 'https://a.it/wp-content/uploads/2026/12/photo.jpg';
+        $accented = '2026/12/caffè.jpg';
+
+        $checks = [
+            ['URL', $url, $file, true],
+            ['URL at another size', str_replace('photo.', 'photo-300x200.', $url), $file, true],
+            ['URL of the image before an edit', $url, MediaUsage::normalizeUploadPath('2026/12/photo-e1766400000000.jpg'), true],
+            ['URL at a size, after an edit', str_replace('photo.', 'photo-e1766400000000-300x200.', $url), $file, true],
+            ['full stop after it', "Listino: $url.", $file, true],
+            ['bracket after it', "[button link=$url]x[/button]", $file, true],
+            ['first of a list', "$url,https://a.it/x.jpg", $file, true],
+            ['.webp after it', "$url.webp", $file, true],
+            ['HTML entities', "url(&quot;$url&quot;)", $file, true],
+            ['URL-encoded', '[vc_btn link="url:' . rawurlencode($url) . '|title:x"]', $file, true],
+            ['URL-encoded twice', rawurlencode(rawurlencode($url)), $file, true],
+            ['JSON', (string) json_encode(['src' => $url]), $file, true],
+            ['JSON in JSON', (string) json_encode((string) json_encode(['src' => $url])), $file, true],
+            ['no uploads folder in the URL', 'https://cdn.a.it/2026/12/photo.jpg', $file, true],
+            ['accent', 'https://a.it/wp-content/uploads/2026/12/caffè.jpg', $accented, true],
+            ['accent, URL-encoded', '/wp-content/uploads/2026/12/caff%C3%A8.jpg', $accented, true],
+            ['accent, JSON', (string) json_encode('/uploads/2026/12/caffè.jpg'), $accented, true],
+            // Other files
+            ['the -1 copy', str_replace('photo.', 'photo-1.', $url), $file, false],
+            ['another extension', str_replace('.jpg', '.jpgx', $url), $file, false],
+            ['a longer name', str_replace('photo.', 'my-photo.', $url), 'photo.jpg', false],
+            ['another month', str_replace('/12/', '/11/', $url), $file, false],
+            ['capitals', strtoupper($url), $file, false],
+            ['no file', $url, '', false],
+        ];
+
+        $errors = [];
+        foreach ($checks as [$what, $text, $path, $expected]) {
+            $errors = array_merge($errors, self::expect("refersToFile, $what", MediaUsage::refersToFile($text, $path), $expected));
+        }
+
+        return $errors;
     }
 
     private static function casePathMatches(): array
@@ -119,6 +187,7 @@ class MediaUsageReferences
             'options read as structured values' => self::caseStructuredOptions(...),
             'IDs in post content' => self::caseIdsInContent(...),
             'upload paths in text' => self::caseUploadPaths(...),
+            'files named in a text' => self::caseRefersToFile(...),
             'reference path against attached file' => self::casePathMatches(...),
         ];
 

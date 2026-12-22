@@ -1003,9 +1003,14 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
 `MediaUsage` answers "is this attachment still used?". It has two layers:
 
 - **Text rules**, with no database: `idsInValue()` (a whole-number value, or the values of a
-  serialized PHP, JSON or comma-list value; keys and serialized string lengths are not values),
-  `idsInContent()` (editor markup), `uploadPathsInText()` (paths under `uploads/`, with image size
-  suffixes removed). They are covered offline by `src/Tests/MediaUsageReferences.php`.
+  serialized PHP, JSON or list value; keys and serialized string lengths are not values; a string
+  inside a structure is read like a value of its own), `idsInContent()` (the whole numbers in block
+  and shortcode attributes, whatever the attribute is called, and the editor markup) and
+  `refersToFile()` (the file's path, at any image size). The last one looks for the file in the text
+  instead of reading URLs out of it, so what surrounds the path does not matter. Texts are read as
+  they are and decoded (`readings()`: JSON escapes, HTML entities, URL encoding, also nested).
+  `uploadPathsInText()` only finds the candidates of a save. They are covered offline by
+  `src/Tests/MediaUsageReferences.php`.
 - **Units.** `resolveUnits()` groups an attachment imported by On Page® (it carries the index meta)
   with its WPML media translations, found through `icl_translations`. WPML Media Translation gives
   each language a copy sharing the original's file, and a post refers to the copy of its language,
@@ -1014,8 +1019,13 @@ documented in [API.md](../API.md#pruning-replaced-files-file_prune).
   are never deleted.
 - **Usage check.** `findUnused()` checks units by chunks of 100. For each table (post meta of posts
   that are not attachments or revisions, trashed included; post content and excerpt; term
-  descriptions; comments, order notes aside; term meta; options without transients) one keyset-paginated query narrows the rows with `LIKE '%<id>%'` and
-  `LIKE '%<file stem>%'`, then the text rules decide in PHP. Options are read as structured values
+  descriptions; comments, order notes aside; term meta; options without transients) one keyset-paginated
+  query narrows the rows with `LIKE '%<id>%'` and `LIKE '%<part of the file name>%'`, then the text
+  rules decide in PHP. The part is the longest one that JSON and URL encoding leave as it is
+  (`likeNeedle()`), and the patterns are compared as bytes: with the column's collation the same
+  query is about six times slower on long texts. Of the attachments only `_thumbnail_id` (a video's
+  poster) is read. `shownByParent()` keeps the files attached to a post with a `[gallery]` or a
+  `[playlist]`, which name none of them. Options are read as structured values
   only for `theme_mods_*`, `options_*` and `widget_*`: other options are blobs full of unrelated
   numbers (cron, rewrite rules, plugin settings), so only a whole-number value and URLs count there.
   WPML's index of a post's media (`copied_media_ids`, `referenced_media_ids`) is not read: it is made

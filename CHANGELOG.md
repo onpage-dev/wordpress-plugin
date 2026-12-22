@@ -9,7 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `file_prune` and `/media/unused` no longer delete a file that is used only in an excerpt (a WooCommerce product's short description), in a term's description or in a comment.
+- `file_prune` and `/media/unused` no longer delete a file that is used only by its ID in a block's attributes (an ACF block, a gallery or a cover) or in a shortcode (`[gallery ids="…"]` in a text field, WPBakery, Divi, Avada), by a URL next to a full stop, a bracket, a comma or an HTML entity, by a URL-encoded URL, in JSON or in a text inside a serialized value, as the poster of a video, or in a `[gallery]` or `[playlist]` of the files attached to a post.
 - With WPML 4.9, `file_prune` and `/media/unused` no longer keep a replaced image until a later save of its post: the index of media that WPML writes on the post does not count as a use.
+
+### Changed
+- The check of where a file is used is several times faster on sites with many posts: `/media/unused` checks more files in one request.
 
 ## [1.4.0] - 2026-12-16
 
