@@ -114,6 +114,15 @@ class MediaUsageReferences
             $errors = array_merge($errors, self::expect("300 KB of $piece$end under a second", microtime(true) - $piece_started < 1, true));
         }
 
+        // Matches one after the other: each must not look at the rest of the text again.
+        foreach (['data-1="1" ', 'uploads/a '] as $piece) {
+            $text = str_repeat($piece, intdiv(1500000, strlen($piece)));
+            $piece_started = microtime(true);
+            MediaUsage::idsInContent($text);
+            MediaUsage::uploadPathsInText($text);
+            $errors = array_merge($errors, self::expect("1.5 MB of $piece under a second", microtime(true) - $piece_started < 1, true));
+        }
+
         // The same without PCRE's compiler, which hides a loop that goes over a piece again and again. PHP
         // keeps the expressions it compiled, so it takes a process of its own.
         if ((string) ini_get('pcre.jit') === '1') {
@@ -142,19 +151,29 @@ class MediaUsageReferences
             self::expect('[gallery]', MediaUsage::galleryPosts('<p>x</p>[gallery columns="4"]', 5), [5]),
             self::expect('[playlist]', MediaUsage::galleryPosts('[playlist type="video"]', 5), [5]),
             self::expect('of another post', MediaUsage::galleryPosts('[gallery size="full" id="12"]', 5), [12]),
-            self::expect('in JSON', MediaUsage::galleryPosts('{"shortcode":"[gallery id=\\"12\\"]"}', 5), [12, 5]),
+            self::expect('in JSON', MediaUsage::galleryPosts('{"shortcode":"[gallery id=\\"12\\"]"}', 5), [12]),
+            self::expect('in JSON inside JSON', MediaUsage::galleryPosts((string) json_encode(['a' => json_encode(['b' => '[gallery ids="7"][gallery id="12"]'])]), 5), [12]),
+            self::expect('[video] in JSON', MediaUsage::galleryPosts('{"shortcode":"[video mp4=\\"https:\/\/a.it\/x.mp4\\"]"}', 5), []),
             self::expect('in a widget', MediaUsage::galleryPosts('[gallery]', 0), [0]),
             self::expect('attribute in capitals', MediaUsage::galleryPosts('[gallery IDS="2887"]', 5), []),
             self::expect('with its own list', MediaUsage::galleryPosts('[gallery ids="2887,2977"]', 5), []),
             self::expect('with an empty list', MediaUsage::galleryPosts('[gallery ids=""]', 5), [5]),
             self::expect('another shortcode', MediaUsage::galleryPosts('[gallery_slider][galleries][video-gallery]', 5), []),
-            self::expect('gallery block with dynamic content', MediaUsage::galleryPosts('<!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /-->', 5), [5]),
-            self::expect('the same block in a loop of posts', MediaUsage::galleryPosts('<!-- wp:query --><!-- wp:post-template --><!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /--><!-- /wp:post-template --><!-- /wp:query -->', 5), [0]),
-            self::expect('the same block in a loop of products', MediaUsage::galleryPosts('<!-- wp:woocommerce/product-template --><!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /-->', 5), [0]),
-            self::expect('the same block in JSON', MediaUsage::galleryPosts('{"c":"{\\"source\\":\\"core\\/attached-media\\"}"}', 5), [5]),
+            self::expect('gallery block with dynamic content', MediaUsage::galleryPosts('<!-- wp:gallery {"dynamicContent":{"source":"core/attached-media"}} /-->', 5), [0]),
+            self::expect('the same block in JSON', MediaUsage::galleryPosts('{"c":"{\\"source\\":\\"core\\/attached-media\\"}"}', 5), [0]),
             self::expect('[video] with no source', MediaUsage::galleryPosts('[video width="640"][/video]', 5), [5]),
             self::expect('[audio] with no source', MediaUsage::galleryPosts('[audio]', 5), [5]),
             self::expect('[video] with a file of another format', MediaUsage::galleryPosts('[video mp4="https://a.it/x.mov"][/video]', 5), [5]),
+            self::expect('attributes WordPress does not see', MediaUsage::galleryPosts('[gallery ids="2887"link="file"]', 5), [5]),
+            self::expect('quotes with a backslash in a text', MediaUsage::galleryPosts('[gallery ids=\"2887\"]', 5), [5]),
+            self::expect('closed by a slash', MediaUsage::galleryPosts('[gallery id="12"/]', 5), [12]),
+            self::expect('a bracket in an attribute', MediaUsage::galleryPosts('[gallery title="[a" id="12"]', 5), [12]),
+            self::expect('an attribute after a word', MediaUsage::galleryPosts('[gallery wide id="12"]', 5), [12]),
+            self::expect('an empty list', MediaUsage::galleryPosts('[gallery ids="0"]', 5), [5]),
+            self::expect('[video] with a space after its file', MediaUsage::galleryPosts('[video mp4="https://a.it/x.mp4 "]', 5), [5]),
+            self::expect('[video] with a file that is not its own', MediaUsage::galleryPosts('[video ogg="https://a.it/x.ogg"]', 5), [5]),
+            self::expect('[audio] with a file that is not its own', MediaUsage::galleryPosts('[audio mp4="https://a.it/x.mp4"]', 5), [5]),
+            self::expect('[video] with an address alone', MediaUsage::galleryPosts('[video https://a.it/?src=x.mp4]', 5), [5]),
             self::expect('[audio] with src', MediaUsage::galleryPosts("[audio src='https://a.it/x.mp3']", 5), []),
             self::expect('[video] with its source', MediaUsage::galleryPosts('[video width="640" mp4="https://a.it/x.mp4"][/video]', 5), []),
         );

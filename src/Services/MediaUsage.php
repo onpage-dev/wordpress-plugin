@@ -242,7 +242,8 @@ class MediaUsage
             $markup = self::allMatches('/(?:wp-image-|attachment[_-]id=|attachment-|"id"\s*:\s*|"mediaId"\s*:\s*)"?(\d+)/i', $text);
             foreach ($markup[1] as $id) $ids[] = (int) $id;
 
-            foreach (self::allMatches('/(?<![\w-])data-[\w-]++=["\'](\d++)["\']/i', $text)[1] as $id) $ids[] = (int) $id;
+            // In lower case instead of with `/i`, which looks for the capital up to the end of the text at every match.
+            foreach (self::allMatches('/(?<![\w-])data-[\w-]++=["\'](\d++)["\']/', strtolower($text))[1] as $id) $ids[] = (int) $id;
 
             foreach (self::allMatches('/(?:\b|_)ids?\s*+=\s*+["\']([\d,\s]++)["\']/i', $text)[1] as $list) {
                 foreach (self::wholeNumbers($list) as $id) $ids[] = $id;
@@ -299,8 +300,8 @@ class MediaUsage
     /**
      * The posts whose attached files a text shows without naming them. A `[gallery]` or a `[playlist]`
      * that lists no files shows those of the post in its `id`, or of the post it is in; so do a
-     * `[video]` or an `[audio]` with no source, and the gallery block with dynamic content, which in a
-     * loop of posts shows those of each post.
+     * `[video]` or an `[audio]` with no source, and the gallery block with dynamic content, which can show
+     * those of any post.
      *
      * @param int $post_id The post the text is in; 0 for a text any page can show (a widget, a template).
      * @return array<int, int> Post IDs; 0 means any post.
@@ -308,21 +309,28 @@ class MediaUsage
     public static function galleryPosts(string $text, int $post_id): array
     {
         $posts = [];
-        foreach (self::readings($text) as $reading) {
-            if (str_contains($reading, 'core/attached-media')) {
-                $is_in_loop = str_contains($reading, 'post-template') || str_contains($reading, 'product-template');
-                $posts[] = $is_in_loop ? 0 : $post_id;
-            }
 
-            [, $names, $attributes] = self::allMatches('/\[(gallery|playlist|video|audio)(?![\w-])([^\[\]]*+)/', $reading);
+        // Of JSON (the data of a page builder), each text as the page shows it: there `\"` is a quote.
+        $data = in_array(ltrim($text)[0] ?? '', ['{', '['], true) ? json_decode($text, true) : null;
+        if (is_array($data)) {
+            array_walk_recursive($data, static function (mixed $item) use (&$posts, $post_id): void {
+                if (is_string($item)) foreach (self::galleryPosts($item, $post_id) as $id) $posts[$id] = $id;
+            });
+
+            return array_values($posts);
+        }
+
+        foreach (self::readings($text) as $reading) {
+            // Whatever is around the block can change its post: a loop of posts, a block that shows a product.
+            if (str_contains($reading, 'core/attached-media')) $posts[] = 0;
+
+            [, $names, $attributes] = self::allMatches('/\[(gallery|playlist|video|audio)(?![\w-])([^\]]*+)/', $reading);
             foreach ($names as $i => $name) {
                 $values = self::shortcodeAttributes($attributes[$i]);
-                if ($name === 'gallery' || $name === 'playlist') {
-                    if (preg_match('/\d/', ($values['ids'] ?? '') . ($values['include'] ?? ''))) continue;
-
+                if ($name === 'video' || $name === 'audio') {
+                    if (!self::namesItsSource($name, $values)) $posts[] = $post_id;
+                } elseif (!preg_match('/[1-9]/', ($values['ids'] ?? '') . ($values['include'] ?? ''))) {
                     $posts[] = (int) ($values['id'] ?? 0) ?: $post_id;
-                } elseif (!self::namesItsSource($values)) {
-                    $posts[] = $post_id;
                 }
             }
         }
@@ -331,30 +339,42 @@ class MediaUsage
     }
 
     /**
-     * The attributes of a shortcode, with their names in lower case as WordPress reads them.
+     * The attributes of a shortcode as WordPress reads them (`shortcode_parse_atts()`, same expression): one
+     * it does not see, as in `ids="5"link="file"`, must not be seen here either.
      *
      * @return array<string, string>
      */
     private static function shortcodeAttributes(string $text): array
     {
+        // The slash of `[gallery id="5"/]` closes the shortcode.
+        $text = str_replace(["\u{00a0}", "\u{200b}"], ' ', str_ends_with($text, '/') ? substr($text, 0, -1) : $text);
+        [, $double, $in_double, $single, $in_single, $bare, $in_bare] = self::allMatches(
+            '/([\w-]+)\s*=\s*"([^"]*)"(?:\s|$)|([\w-]+)\s*=\s*\'([^\']*)\'(?:\s|$)|([\w-]+)\s*=\s*([^\s\'"]+)(?:\s|$)'
+                . '|"[^"]*"(?:\s|$)|\'[^\']*\'(?:\s|$)|\S+(?:\s|$)/',
+            $text
+        );
+
         $attributes = [];
-        [, $names, $double, $single, $bare] = self::allMatches('/(?<![\w-])([\w-]++)\s*+=\s*+(?:"([^"]*+)"|\'([^\']*+)\'|([^\s"\']++))/', $text);
-        foreach ($names as $i => $name) $attributes[strtolower($name)] = trim($double[$i] . $single[$i] . $bare[$i]);
+        foreach ($double as $i => $name) {
+            $name .= $single[$i] . $bare[$i];
+            if ($name !== '') $attributes[strtolower($name)] = stripcslashes($in_double[$i] . $in_single[$i] . $in_bare[$i]);
+        }
 
         return $attributes;
     }
 
     /**
-     * Whether a `[video]` or an `[audio]` plays a file of its own: `src`, or the attribute of a format
-     * with a file of that format. WordPress leaves out any other (`mp4="a.mov"`).
+     * Whether a `[video]` or an `[audio]` plays a file of its own: `src`, or the attribute of one of its
+     * formats with a file of that format. WordPress leaves out any other (`mp4="a.mov"`, `[audio mp4=…]`).
      *
      * @param array<string, string> $attributes
      */
-    private static function namesItsSource(array $attributes): bool
+    private static function namesItsSource(string $shortcode, array $attributes): bool
     {
-        if (($attributes['src'] ?? '') !== '') return true;
+        if (!empty($attributes['src'])) return true;
 
-        foreach (['mp4', 'm4v', 'webm', 'ogv', 'flv', 'mp3', 'ogg', 'flac', 'm4a', 'wav'] as $format) {
+        $formats = $shortcode === 'video' ? ['mp4', 'm4v', 'webm', 'ogv', 'flv'] : ['mp3', 'ogg', 'flac', 'm4a', 'wav'];
+        foreach ($formats as $format) {
             if (str_ends_with(strtolower($attributes[$format] ?? ''), ".$format")) return true;
         }
 
@@ -462,7 +482,7 @@ class MediaUsage
         // JSON escapes slashes (`uploads\/2026\/12\/a.pdf`); URLs may encode spaces.
         $text = str_replace('\\/', '/', $text);
 
-        preg_match_all('#uploads/([^\s"\'<>?\#\\\\)]+)#i', $text, $matches);
+        preg_match_all('#uploads/([^\s"\'<>?\#\\\\)]+)#', $text, $matches);
 
         $paths = [];
         foreach ($matches[1] as $path) {
@@ -910,7 +930,8 @@ class MediaUsage
     /**
      * Whether other pages show the posts of a type as a part of themselves: synced patterns, templates and
      * their parts, page builder templates. A gallery there shows the files of the page it ends up in.
-     * They are the types with no page of their own that have an editor, or a name page builders give them.
+     * They are the types with no page of their own that have an editor, or a name page builders give them,
+     * and the variations, whose text shows in the page of their product.
      * When in doubt a type is one of them: its galleries then keep files, they never lose one.
      */
     private static function isPagePart(string $post_type): bool
@@ -919,7 +940,7 @@ class MediaUsage
 
         return $type !== null
             && (\post_type_supports($post_type, 'editor') || \post_type_supports($post_type, 'elementor')
-                || preg_match('/template|layout|block|header|footer/', $post_type))
+                || preg_match('/template|layout|block|header|footer|popup|library|product_variation/', $post_type))
             && ($type->exclude_from_search || !\is_post_type_viewable($type));
     }
 
