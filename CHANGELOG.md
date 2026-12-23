@@ -5,12 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.4.1] - 2026-12-23
 
 ### Fixed
 - `file_prune` and `/media/unused` no longer delete a file that is used only in an excerpt (a WooCommerce product's short description), in a term's description or in a comment.
 - `file_prune` and `/media/unused` no longer delete a file that is used only by its ID in a block's attributes (an ACF block, a gallery or a cover) or in a shortcode (`[gallery ids="…"]` in a text field, WPBakery, Divi, Avada), by a URL next to a full stop, a bracket, a comma or an HTML entity, by a URL-encoded URL, in JSON or in a text inside a serialized value, in WPBakery's Raw HTML, on an ACF option page saved under its own name, as the poster of a video, by the preview image of a PDF or a size in another format, or in a gallery or a player of the files attached to a post (`[gallery]`, `[playlist]`, the gallery block with dynamic content, a `[video]` or `[audio]` with no source).
-- A text a visitor writes on the site (a comment, a field of an order) can no longer make `/media/unused`, or a save with `file_prune`, run out of memory or time.
+- A text of up to 1 MB that a visitor writes on the site (a comment, a field of an order) can no longer make `/media/unused`, or a save with `file_prune`, run out of memory or time. A text of several MB still can, when PHP has little memory: the request then fails, and no file in use is deleted.
 - `file_prune` and `/media/unused` no longer delete a file when the database fails while they look for its uses: `/media/unused` answers `500 request_failed`, and a save with `file_prune` succeeds and deletes nothing.
 - With WPML 4.9, `file_prune` and `/media/unused` no longer keep a replaced image until a later save of its post: the index of media that WPML writes on the post does not count as a use.
 
@@ -109,6 +109,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `POST /migration` to upgrade the data already on a site after a change of internal format.
 - Requirements: WordPress 7.1, PHP 8.2 and an active Advanced Custom Fields. Without ACF the plugin registers no routes and shows a notice in the admin.
 
+[1.4.1]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.4.1
 [1.4.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.4.0
 [1.3.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.3.0
 [1.2.0]: https://github.com/onpage-dev/wordpress-plugin/releases/tag/v1.2.0
